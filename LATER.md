@@ -1,0 +1,1 @@
+- Add the Brain Image Library dataset DOI to data/fixtures/README.md and the main README (SPEC §3.1).
