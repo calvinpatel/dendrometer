@@ -62,3 +62,8 @@ def load_reconstruction_links(reference_dir: Path) -> pd.DataFrame:
     """The paper's list of P56 reconstructions and where each one is deposited."""
     links = pd.read_excel(reference_dir / WORKBOOK, sheet_name=LINKS_SHEET)
     return links[links["Age"] == "P56"]
+
+
+def neuromorpho_name(lab_id: str) -> str:
+    """The lab's ID as NeuroMorpho.Org writes it: TME and _Str removed."""
+    return lab_id.replace("_TME", "_", 1).replace("_Str_", "_", 1)

@@ -1,6 +1,11 @@
 import pytest
 
-from dendrometer.reference import NeuronKey, parse_neuron_id, load_lab_table
+from dendrometer.reference import (
+    NeuronKey,
+    parse_neuron_id,
+    load_lab_table,
+    neuromorpho_name,
+)
 
 KEY = NeuronKey(index=154, brain="TME07-1", section="01B", x=3898, y=10758, z=110)
 
@@ -44,3 +49,9 @@ def test_fetch_list_names_parse_to_the_same_key(fetch_list):
         key = parse_neuron_id(row.neuron_id)
         assert parse_neuron_id(row.neuromorpho_name) == key
         assert parse_neuron_id(row.bil_filename) == key
+
+
+
+def test_neuromorpho_name_returns_lab_id_as_neuromorpho_format():
+    neuron_154 = neuromorpho_name("154_TME07-1_30x_Str_01B_xyz-3898-10758-110")
+    assert neuron_154 == "154_07-1_30x_01B_xyz-3898-10758-110"
