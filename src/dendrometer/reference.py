@@ -3,6 +3,8 @@
 from pathlib import Path
 
 import pandas as pd
+import re
+from typing import NamedTuple
 
 LAB_TABLE = "morpho_2466CPneurons_with_community.csv"
 DEPTH_TABLE = "2466CPneurons_with_standardized_z.csv"
@@ -21,3 +23,32 @@ def cohort(lab: pd.DataFrame) -> pd.DataFrame:
     in_cp = lab["Striatal.Subregion"].isin(CP_SUBREGIONS)
     not_surface = lab["standardized_z"] >= MIN_STANDARDIZED_Z
     return lab[in_cp & not_surface]
+
+
+class NeuronKey(NamedTuple):
+    index: int
+    brain: str
+    section: str
+    x: int
+    y: int
+    z: int
+
+
+_NEURON_ID = re.compile(
+    r"(\d+)_"                # index
+    r"(?:TME)?(\d+-\d+)_"    # brain, with or without the TME prefix
+    r"\d+x_"                 # magnification (30x), not kept
+    r"(?:Str_)?"             # Str_, if present
+    r"([^_]+)_"              # section
+    r"(?:xyz-(\d+)-(\d+)-(\d+)|x(\d+)_y(\d+)_z(\d+))"  # coordinates, either form
+)
+
+def parse_neuron_id(text: str) -> NeuronKey:
+    """Read a neuron ID in the lab, NeuroMorpho or BIL form. Raises ValueError if it is none of them."""
+    name = text.rsplit("/", 1)[-1].removesuffix(".swc").removesuffix(".CNG")
+    match = _NEURON_ID.fullmatch(name)
+    if match is None:
+        raise ValueError(f"not a neuron ID: {text!r}")
+    index, brain, section, *coords = match.groups()
+    x, y, z = (int(c) for c in coords if c is not None)
+    return NeuronKey(int(index), "TME" + brain, section, x, y, z)
