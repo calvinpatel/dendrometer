@@ -73,7 +73,9 @@ The BIL deposit and NeuroMorpho.Org are both licensed CC BY 4.0, which allows co
 
 ### 3.2 Snapshot
 
-A fetch script downloads two things from NeuroMorpho.Org for each of the 2,466 P56 neurons in the lab's table: the standardized SWC file, and NeuroMorpho's measurements of it (decisions D9 and D10). It writes them to `data/snapshot/`.
+A fetch script downloads two things from NeuroMorpho.Org for 2,465 of the 2,466 P56 neurons in the lab's table: the standardized SWC file, and NeuroMorpho's measurements of it (decisions D9 and D10). It writes them to `data/snapshot/`.
+
+The one neuron left out is `1192_TME07-1_30x_Str_06B_xyz-5091-4511-103`, a D2 neuron in CPc that is in the cohort. NeuroMorpho holds it as two reconstructions, named with `_a` and `_b` on the end. Neither one matches the lab's row, and neither do the two added together. It returns when the snapshot is swapped for original files (decision D11).
 
 NeuroMorpho serves two versions of every reconstruction:
 
@@ -111,7 +113,7 @@ BIL file:     154_TME07-1_30x_Str_01B_x3898_y10758_z110.swc
 
 All three encode the same fields, so the join key is `(index, brain, section, x, y, z)`, parsed from any form. The parser is unit-tested on all three formats.
 
-- **Lab table to NeuroMorpho.** The NeuroMorpho name is the lab's ID with `TME` and `_Str` removed. This holds for the seven NeuroMorpho names checked so far. Phase 0 checks all 2,466 (§9).
+- **Lab table to NeuroMorpho.** The NeuroMorpho name is the lab's ID with `TME` and `_Str` removed. Phase 0 checked this against NeuroMorpho's listing of the archive: it holds for every lab neuron except 1192 (§3.2).
 - **Lab table to the workbook.** All 2,466 lab neurons match exactly one workbook entry, and 68 workbook entries match nothing (§3.2). A test asserts both counts.
 
 Any neuron that fails to join is listed in a report, never silently dropped.
@@ -127,6 +129,8 @@ The cohort is P56 caudoputamen neurons with surface neurons excluded, built with
 The comparison in step 3 must be `>=`: four CP neurons have a value of exactly 0.3.
 
 A test asserts every one of these counts exactly. If any count differs, the cohort is wrong and nothing downstream runs.
+
+The snapshot holds 1,870 of the cohort's neurons, because neuron 1192 is left out (§3.2): 1,017 D1 and 853 D2; 279 CPr, 951 CPi, and 640 CPc.
 
 ### 3.5 File format
 
@@ -249,7 +253,7 @@ After the snapshot is swapped for original files (decision D11), lengths and dis
   A check by hand before the build reproduced all 1,395 values. They do not reproduce on the 2,248 CP neurons, which independently confirms the cohort in §3.4.
 
   The percent change reported for each feature is `(mean D2 − mean D1) / mean D1 × 100`. The paper publishes it only in the figure, so it has no numeric check.
-- **4b, end to end.** Run the same analysis on Dendrometer's eight computed metrics. It keeps the Bonferroni factor of 31, so its adjusted p-values are comparable with 4a's. It is judged on the overall comparison: direction and significance must agree with 4a for each metric, with the one exception noted under the table. Results within subregions and communities are reported, not judged.
+- **4b, end to end.** Run the same analysis on Dendrometer's eight computed metrics, for the 1,870 cohort neurons in the snapshot (§3.4). It keeps the Bonferroni factor of 31, so its adjusted p-values are comparable with 4a's. It is judged on the overall comparison: direction and significance must agree with 4a for each metric, with the one exception noted under the table. Results within subregions and communities are reported, not judged.
 
 On the lab's values, the cohort gives these results for the metrics Dendrometer computes. The significance column matches the published values. Tier 4b must reproduce the direction and significance of each. Standardized files may shift the percent changes for the three length and distance metrics slightly:
 
@@ -345,7 +349,7 @@ dendrometer/
 | D6 | Plotly in React for the viewer | 3D lines and hover with little code | three.js, unless Plotly performance fails |
 | D7 | Match the paper's published statistics: one-way ANOVA by type, Bonferroni over 31 features | Results are only comparable under the same test and correction, and this method reproduces the published Fig. 3f values | Choosing a different test for v1 |
 | D8 | Name and package: `dendrometer` | Available on PyPI; no collision in neuroscience tooling | — |
-| D9 | The snapshot holds the 2,466 neurons in the lab's table | Only these have labels and reference values | The 68 other P56 reconstructions in the paper's workbook |
+| D9 | The snapshot holds the neurons in the lab's table, except neuron 1192 | Only these have labels and reference values, and neither of NeuroMorpho's two files for 1192 matches the lab's row | The 68 other P56 reconstructions in the paper's workbook; standing in one of NeuroMorpho's two files for 1192 |
 | D10 | Build the snapshot from NeuroMorpho.Org's standardized files | BIL was offline for more than three weeks in November 2026 with no return date, and NeuroMorpho has suspended programmatic access to original files. Standardized files can be fetched within NeuroMorpho's rules, and its measurements give them an exact reference | Waiting on BIL; collecting 2,466 original files by hand |
 | D11 | After v1 ships, swap the snapshot for original files once a script can fetch them, from NeuroMorpho or BIL | Original files are the lab's own geometry and match its table exactly | Treating standardized files as the permanent source |
 
@@ -360,7 +364,7 @@ A phase is done when its exit criteria pass. Anything else noticed along the way
 - Reference tables fetched into `data/reference/` and recorded in the manifest (§3.2).
 - Original files downloaded by hand for the fixtures that include them.
 - Join and cohort count tests written.
-- *Exit:* manifest and fixtures committed; join and cohort count tests green on Cal's machine; every cohort neuron present in the snapshot. If a cohort neuron is missing from NeuroMorpho, the spec is revised before Week 1 starts. A missing neuron outside the cohort is listed in the join report and left out.
+- *Exit:* manifest and fixtures committed; join and cohort count tests green on Cal's machine; every cohort neuron except 1192 present in the snapshot (§3.2). If any other cohort neuron is missing from NeuroMorpho, the spec is revised before Week 1 starts. A missing neuron outside the cohort is listed in the join report and left out.
 
 **Week 1 — Core**
 

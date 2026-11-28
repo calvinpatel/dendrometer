@@ -11,6 +11,14 @@ DEPTH_TABLE = "2466CPneurons_with_standardized_z.csv"
 CP_SUBREGIONS = ("CPr", "CPi", "CPc")
 MIN_STANDARDIZED_Z = 0.3
 
+WORKBOOK = "41593_2025_2085_MOESM13_ESM.xlsx"
+LINKS_SHEET = "reconstruction_repository_links"
+
+# Lab neurons the snapshot leaves out, with the reason (SPEC §3.2).
+SNAPSHOT_EXCLUDED = {
+    "1192_TME07-1_30x_Str_06B_xyz-5091-4511-103":
+        "NeuroMorpho holds it as two reconstructions (_a and _b); neither matches the lab's row",
+}
 
 def load_lab_table(reference_dir: Path) -> pd.DataFrame:
     """The lab's table with standardized_z joined on: one row per neuron."""
@@ -52,10 +60,6 @@ def parse_neuron_id(text: str) -> NeuronKey:
     index, brain, section, *coords = match.groups()
     x, y, z = (int(c) for c in coords if c is not None)
     return NeuronKey(int(index), "TME" + brain, section, x, y, z)
-
-
-WORKBOOK = "41593_2025_2085_MOESM13_ESM.xlsx"
-LINKS_SHEET = "reconstruction_repository_links"
 
 
 def load_reconstruction_links(reference_dir: Path) -> pd.DataFrame:

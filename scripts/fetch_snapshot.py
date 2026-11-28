@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 
-from dendrometer.reference import cohort, load_lab_table, neuromorpho_name
+from dendrometer.reference import cohort, load_lab_table, neuromorpho_name, SNAPSHOT_EXCLUDED
 
 ROOT = Path(__file__).parent.parent
 REFERENCE_DIR = ROOT / "data" / "reference"
@@ -62,11 +62,13 @@ def main() -> int:
 
     lab = load_lab_table(REFERENCE_DIR)
     cohort_ids = set(cohort(lab)["file_path"])
-    missing = [i for i in lab["file_path"] if neuromorpho_name(i) not in in_archive]
+    expected = [i for i in lab["file_path"] if i not in SNAPSHOT_EXCLUDED]
+    missing = [i for i in expected if neuromorpho_name(i) not in in_archive]
     missing_in_cohort = [i for i in missing if i in cohort_ids]
 
     print(f"\narchive holds {len(in_archive)} neurons")
-    print(f"lab neurons found: {len(lab) - len(missing)} of {len(lab)}")
+    print(f"left out on purpose: {len(SNAPSHOT_EXCLUDED)}")
+    print(f"lab neurons found: {len(expected) - len(missing)} of {len(expected)}")
     print(f"missing: {len(missing)}, of which {len(missing_in_cohort)} are in the cohort")
     for lab_id in missing:
         print("  ", lab_id, "(cohort)" if lab_id in cohort_ids else "")

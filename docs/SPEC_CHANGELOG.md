@@ -6,4 +6,4 @@ The spec was drafted from 2026-11-04 to 2026-11-27, while checking the lab's tab
 
 Changes since the baseline, newest first. Format: `- YYYY-MM-DD — what changed. Why.`
 
-- None yet.
+- 2026-11-27 — The snapshot leaves out neuron 1192, which is in the cohort, so it holds 2,465 neurons and Tier 4b runs on 1,870. NeuroMorpho stores that neuron as two reconstructions, and neither matches the lab's row.
