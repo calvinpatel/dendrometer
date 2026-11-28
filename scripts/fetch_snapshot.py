@@ -1,14 +1,21 @@
 """Fetch the Dendrometer snapshot from NeuroMorpho.Org (SPEC §3.2).
 
 For every lab neuron the snapshot holds, this downloads the standardized SWC
-file and NeuroMorpho's measurements of it. Files already on disk are skipped,
-so an interrupted run can simply be started again.
+file and NeuroMorpho's measurements of it. It also downloads the reference
+tables if they are not on disk. Files already on disk are skipped, so an
+interrupted run can simply be started again.
+
+Every file is recorded in data/manifest.csv with its SHA-256 the first time it
+is seen, and checked against that record on every later run.
 """
 
 import argparse
+import csv
+import hashlib
 import json
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
 import httpx
@@ -26,6 +33,7 @@ SNAPSHOT_DIR = ROOT / "data" / "snapshot"
 LISTING = SNAPSHOT_DIR / "archive_listing.json"
 SWC_DIR = SNAPSHOT_DIR / "swc"
 MEASUREMENTS_DIR = SNAPSHOT_DIR / "measurements"
+MANIFEST = ROOT / "data" / "manifest.csv"
 
 API = "https://neuromorpho.org/api"
 FILES = "https://neuromorpho.org/dableFiles/yang_xw/CNG%20version"
@@ -34,6 +42,71 @@ USER_AGENT = "Dendrometer/0.1 (neuron morphology toolkit; contact: calvin@calvin
 PAGE_SIZE = 500
 DELAY_SECONDS = 1.0
 MAX_TRIES = 3
+
+LAB_REPO = (
+    "https://raw.githubusercontent.com/UCLA-Yang/Dendritome_analysis/"
+    "cfec151c55f96f8f5adac1ded199f2509427631d/data"
+)
+PAPER_FILES = (
+    "https://static-content.springer.com/esm/"
+    "art%3A10.1038%2Fs41593-025-02085-z/MediaObjects"
+)
+REFERENCE_SOURCES = {
+    "morpho_2466CPneurons_with_community.csv": f"{LAB_REPO}/morpho_2466CPneurons_with_community.csv",
+    "2466CPneurons_with_standardized_z.csv": f"{LAB_REPO}/2466CPneurons_with_standardized_z.csv",
+    "41593_2025_2085_MOESM4_ESM.xlsx": f"{PAPER_FILES}/41593_2025_2085_MOESM4_ESM.xlsx",
+    "41593_2025_2085_MOESM13_ESM.xlsx": f"{PAPER_FILES}/41593_2025_2085_MOESM13_ESM.xlsx",
+}
+
+
+class Refused(RuntimeError):
+    """The server answered 403 or 429, so we stop asking it."""
+
+
+def get(client: httpx.Client, url: str) -> bytes:
+    """One request, after a pause. Retries a failure. Raises Refused on 403 or 429 without retrying."""
+    for attempt in range(1, MAX_TRIES + 1):
+        time.sleep(DELAY_SECONDS)
+        try:
+            response = client.get(url)
+        except httpx.TransportError as error:
+            problem = repr(error)
+        else:
+            if response.status_code in (403, 429):
+                raise Refused(f"refused with HTTP {response.status_code}: {url}")
+            if response.status_code == 200:
+                return response.content
+            problem = f"HTTP {response.status_code}"
+        print(f"  attempt {attempt} of {MAX_TRIES} failed for {url}: {problem}")
+        time.sleep(10 * attempt)
+    raise RuntimeError(f"gave up on {url}: {problem}")
+
+
+def save(path: Path, content: bytes) -> None:
+    """Write the file whole or not at all, so an interrupted run leaves no half files."""
+    part = path.with_name(path.name + ".part")
+    part.write_bytes(content)
+    part.replace(path)
+
+
+def fetch_reference() -> list[str]:
+    """Download any reference table not on disk. Returns the ones that must be saved by hand."""
+    REFERENCE_DIR.mkdir(parents=True, exist_ok=True)
+    by_hand = []
+    with httpx.Client(
+        headers={"User-Agent": USER_AGENT}, timeout=60, follow_redirects=True
+    ) as client:
+        for filename, url in REFERENCE_SOURCES.items():
+            path = REFERENCE_DIR / filename
+            if path.exists():
+                continue
+            print(f"downloading {filename}")
+            try:
+                save(path, get(client, url))
+            except RuntimeError as error:
+                print(f"  {error}")
+                by_hand.append(filename)
+    return by_hand
 
 
 def list_archive(client: httpx.Client) -> list[dict]:
@@ -89,28 +162,6 @@ def check_archive() -> tuple[list[str], bool]:
     return names, bool(missing_in_cohort)
 
 
-def get(client: httpx.Client, url: str) -> bytes:
-    """One request, after a pause. Retries a failure, and stops the run if NeuroMorpho refuses us."""
-    for attempt in range(1, MAX_TRIES + 1):
-        time.sleep(DELAY_SECONDS)
-        try:
-            response = client.get(url)
-        except httpx.TransportError as error:
-            problem = repr(error)
-        else:
-            if response.status_code in (403, 429):
-                sys.exit(
-                    f"NeuroMorpho refused the request (HTTP {response.status_code}). "
-                    "Stopping. Wait a while before running this again."
-                )
-            if response.status_code == 200:
-                return response.content
-            problem = f"HTTP {response.status_code}"
-        print(f"  attempt {attempt} of {MAX_TRIES} failed for {url}: {problem}")
-        time.sleep(10 * attempt)
-    raise RuntimeError(f"gave up on {url}: {problem}")
-
-
 def looks_like_swc(content: bytes) -> bool:
     """True if the first data row has the seven SWC columns."""
     for line in content.decode("utf-8", errors="replace").splitlines():
@@ -118,13 +169,6 @@ def looks_like_swc(content: bytes) -> bool:
         if line and not line.startswith("#"):
             return len(line.split()) == 7
     return False
-
-
-def save(path: Path, content: bytes) -> None:
-    """Write the file whole or not at all, so an interrupted run leaves no half files."""
-    part = path.with_name(path.name + ".part")
-    part.write_bytes(content)
-    part.replace(path)
 
 
 def fetch_neuron(client: httpx.Client, name: str) -> None:
@@ -153,6 +197,8 @@ def fetch_snapshot(names: list[str]) -> list[str]:
         for number, name in enumerate(names, start=1):
             try:
                 fetch_neuron(client, name)
+            except Refused as error:
+                sys.exit(f"{error}\nStopping. Wait a while before running this again.")
             except (RuntimeError, ValueError) as error:
                 print(f"  {error}")
                 failed.append(name)
@@ -161,10 +207,54 @@ def fetch_snapshot(names: list[str]) -> list[str]:
     return failed
 
 
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def update_manifest(sources: dict[Path, str]) -> list[str]:
+    """Record new files in the manifest and check the rest against it. Returns the paths that changed."""
+    recorded = {}
+    if MANIFEST.exists():
+        with MANIFEST.open(newline="") as f:
+            recorded = {row["path"]: row for row in csv.DictReader(f)}
+
+    added = 0
+    changed = []
+    for path, url in sources.items():
+        key = path.relative_to(ROOT).as_posix()
+        digest = sha256(path)
+        if key not in recorded:
+            fetched = date.fromtimestamp(path.stat().st_mtime).isoformat()
+            recorded[key] = {"path": key, "source_url": url, "fetched": fetched, "sha256": digest}
+            added += 1
+        elif recorded[key]["sha256"] != digest:
+            changed.append(key)
+
+    with MANIFEST.open("w", newline="") as f:
+        writer = csv.DictWriter(
+            f, fieldnames=["path", "source_url", "fetched", "sha256"], lineterminator="\n"
+        )
+        writer.writeheader()
+        writer.writerows(recorded[key] for key in sorted(recorded))
+
+    verified = len(sources) - added - len(changed)
+    print(f"\nmanifest: {added} new, {verified} verified, {len(changed)} changed")
+    for key in changed:
+        print("  ", key)
+    return changed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Fetch the Dendrometer snapshot.")
     parser.add_argument("--limit", type=int, help="fetch only the first N neurons, for a trial run")
     args = parser.parse_args()
+
+    by_hand = fetch_reference()
+    if by_hand:
+        print(f"\nsave these into {REFERENCE_DIR.relative_to(ROOT)} by hand, then run this again:")
+        for filename in by_hand:
+            print("  ", filename, "from", REFERENCE_SOURCES[filename])
+        return 1
 
     names, cohort_neuron_missing = check_archive()
     if cohort_neuron_missing:
@@ -178,7 +268,15 @@ def main() -> int:
     print(f"\nfailed: {len(failed)}")
     for name in failed:
         print("  ", name)
-    return 1 if failed else 0
+
+    sources = {REFERENCE_DIR / filename: url for filename, url in REFERENCE_SOURCES.items()}
+    for name in names:
+        if name not in failed:
+            sources[SWC_DIR / f"{name}.CNG.swc"] = f"{FILES}/{name}.CNG.swc"
+            sources[MEASUREMENTS_DIR / f"{name}.json"] = f"{API}/morphometry/name/{name}"
+    changed = update_manifest(sources)
+
+    return 1 if failed or changed else 0
 
 
 if __name__ == "__main__":
