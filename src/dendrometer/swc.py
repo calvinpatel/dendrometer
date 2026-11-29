@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from dendrometer.schema import DENDRITE, FATAL_CODES, Issue, IssueCode, LoadResult, Morphology
+from dendrometer.schema import DENDRITE, FATAL_CODES, Issue, IssueCode, LoadResult, Morphology, SOMA
 
 
 def load_swc(path: Path) -> LoadResult:
@@ -91,11 +91,57 @@ def parse_swc(text: str, neuron_id: str) -> tuple[Morphology | None, list[Issue]
     if not (types == DENDRITE).any():
         issues.append(Issue(
             IssueCode.NO_DENDRITE,
-            "no type-3 points"
+            "no type-3 points",
         ))
 
     if _has_fatal(issues):
         return None, issues
+
+    # 5. Order: row 0 is the root and every parent comes before its children.
+    n = len(rows)
+    ids_in_step = all(b == a + 1 for a, b in zip(ids, ids[1:]))
+    parents_first = bool((parent_index < np.arange(n)).all())
+    if not parents_first:
+        issues.append(Issue(
+            IssueCode.UNSORTED_IDS,
+            "a point is listed before its parent; rows re-ordered",
+        ))
+        xyz, radius, types, parent_index = _reorder(order, xyz, radius, types, parent_index)
+    elif not ids_in_step:
+        issues.append(Issue(
+            IssueCode.UNSORTED_IDS,
+            "ids are not consecutive and increasing",
+        ))
+
+    # 6. Warnings: reported, and the file is still measured.
+    n_bad_radius = int((radius <= 0).sum())
+    if n_bad_radius:
+        issues.append(Issue(
+            IssueCode.NONPOSITIVE_RADIUS,
+            f"{n_bad_radius} points",
+        ))
+
+    other_types = sorted(set(types.tolist()) - {SOMA, DENDRITE})
+    if other_types:
+        issues.append(Issue(
+            IssueCode.UNKNOWN_TYPE,
+            f"type codes {other_types}",
+        ))
+
+    n_children = np.bincount(parent_index[parent_index > 0], minlength=n)
+    n_multi = int(((types == DENDRITE) & (n_children >= 3)).sum())
+    if n_multi:
+        issues.append(Issue(
+            IssueCode.MULTIFURCATION,
+            f"{n_multi} dendrite points with 3 or more children",
+        ))
+
+    n_repeats = n - len(np.unique(xyz, axis=0))
+    if n_repeats:
+        issues.append(Issue(
+            IssueCode.DUPLICATE_POINT,
+            f"{n_repeats} points repeat another point's coordinates",
+        ))
 
     morphology = Morphology(
         neuron_id=neuron_id,
@@ -142,3 +188,16 @@ def _rows_from_root(parent_index: np.ndarray) -> list[int]:
         order.extend(children[order[i]])
         i += 1
     return order
+
+
+def _reorder(
+    order: list[int], xyz: np.ndarray, radius: np.ndarray, types: np.ndarray, parent_index: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Put rows in walk order, so the root is row 0 and parents come before children."""
+    old_rows = np.array(order)
+    new_row = np.empty(len(old_rows), dtype=int)
+    new_row[old_rows] = np.arange(len(old_rows)) # new_row[old position] = new position
+
+    old_parent = parent_index[old_rows]
+    new_parent = np.where(old_parent == -1, -1, new_row[old_parent])
+    return xyz[old_rows], radius[old_rows], types[old_rows], new_parent
