@@ -1,16 +1,18 @@
 """Parse and validate SWC files. Pure: reads, never writes."""
 
+import math
 from pathlib import Path
 
 import numpy as np
 
-from dendrometer.schema import Issue, LoadResult, Morphology
+from dendrometer.schema import DENDRITE, FATAL_CODES, Issue, IssueCode, LoadResult, Morphology
 
 
 def load_swc(path: Path) -> LoadResult:
     """Read one SWC file. Problems come back as issues, not exceptions."""
     neuron_id = path.name.removesuffix(".swc").removesuffix(".CNG")
-    morphology, issues = parse_swc(path.read_text(), neuron_id)
+    text = path.read_text(encoding="utf-8", errors="replace")
+    morphology, issues = parse_swc(text, neuron_id)
     return LoadResult(path=path, morphology=morphology, issues=issues)
 
 
@@ -18,33 +20,125 @@ def parse_swc(text: str, neuron_id: str) -> tuple[Morphology | None, list[Issue]
     """Turn SWC text into a Morphology."""
     issues: list[Issue] = []
 
-    # 1. Rows: skip blank lines and comments, split the rest on whitespace.
+    # 1. Rows: skip blank lines and comments; a row that won't parse is an issue.
     rows = []
-    for line in text.splitlines():
+    bad_lines = []
+    for line_number, line in enumerate(text.splitlines(), start=1):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        rows.append(line.split())
+        row = _parse_row(line)
+        if row is None:
+            bad_lines.append(line_number)
+        else:
+            rows.append(row)
+    if bad_lines:
+        issues.append(Issue(
+            IssueCode.UNPARSEABLE_ROW,
+            f"{len(bad_lines)} rows; first at line {bad_lines[0]}",
+        ))
 
-    # 2. Columns: each SWC row is  id type x y z radius parent
-    ids = [int(r[0]) for r in rows]
-    types = [int(r[1]) for r in rows]
-    xyz = [[float(r[2]), float(r[3]), float(r[4])] for r in rows]
-    radius = [float(r[5]) for r in rows]
-    parents = [int(r[6]) for r in rows]
+    ids = [r[0] for r in rows]
+    parents = [r[6] for r in rows]
 
-    # 3. Lookup: which row does each SWC id live on?
-    row_of = {swc_id: row for row, swc_id in enumerate(ids)}
+    # 2. Ids, roots and parents.
+    row_of: dict[int, int] = {}
+    repeated = []
+    for row, swc_id in enumerate(ids):
+        if swc_id in row_of:
+            repeated.append(swc_id)
+        else:
+            row_of[swc_id] = row
+    if repeated:
+        issues.append(Issue(
+            IssueCode.DUPLICATE_ID,
+            f"{len(repeated)} repeated ids; first is {repeated[0]}",
+        ))
 
-    # 4. parent_index: swap each parent id for that parent's row.
-    parent_index = [-1 if p == -1 else row_of[p] for p in parents]
+    n_roots = parents.count(-1)
+    if n_roots == 0:
+        issues.append(Issue(IssueCode.NO_ROOT,
+                            "no root has parent -1",
+        ))
+    elif n_roots > 1:
+        issues.append(Issue(IssueCode.MULTIPLE_ROOTS,
+                            f"{n_roots} rows have parent -1",
+        ))
 
-    # 5. Build the Morphology.
+    missing = [p for p in parents if p != -1 and p not in row_of]
+    if missing:
+        issues.append(Issue(
+            IssueCode.MISSING_PARENT,
+            f"{len(missing)} rows; first missing parent id is {missing[0]}",
+        ))
+
+    if _has_fatal(issues):
+        return None, issues
+
+    # 3. Arrays.
+    xyz = np.array([[r[2], r[3], r[4]] for r in rows], dtype=float)
+    radius = np.array([r[5] for r in rows], dtype=float)
+    types = np.array([r[1] for r in rows], dtype=int)
+    parent_index = np.array([-1 if p == -1 else row_of[p] for p in parents], dtype=int)
+
+    # 4. Connectivity and content.
+    order = _rows_from_root(parent_index)
+    if len(order) != len(rows):
+        issues.append(Issue(
+            IssueCode.DISCONNECTED,
+            f"{len(rows) - len(order)} points not connected to the root",
+        ))
+    if not (types == DENDRITE).any():
+        issues.append(Issue(
+            IssueCode.NO_DENDRITE,
+            "no type-3 points"
+        ))
+
+    if _has_fatal(issues):
+        return None, issues
+
     morphology = Morphology(
         neuron_id=neuron_id,
-        xyz=np.array(xyz, dtype=float),
-        radius=np.array(radius, dtype=float),
-        types=np.array(types, dtype=int),
-        parent_index=np.array(parent_index, dtype=int),
+        xyz=xyz,
+        radius=radius,
+        types=types,
+        parent_index=parent_index,
     )
     return morphology, issues
+
+
+def _parse_row(line: str) -> tuple[int, int, float, float, float, float, int] | None:
+    """One SWC row as (id, type, x, y, z, radius, parent), or None if it can't be read."""
+    fields = line.split()
+    if len(fields) != 7:
+        return None
+    try:
+        swc_id, swc_type, parent = int(fields[0]), int(fields[1]), int(fields[6])
+        x, y, z, radius = (float(f) for f in fields[2:6])
+    except ValueError:
+        return None
+    if not all(math.isfinite(v) for v in (x, y, z, radius)):
+        return None
+    return swc_id, swc_type, x, y, z, radius, parent
+
+
+def _has_fatal(issues: list[Issue]) -> bool:
+    return any(issue.code in FATAL_CODES for issue in issues)
+
+
+def _rows_from_root(parent_index: np.ndarray) -> list[int]:
+    """Rows reachable from the root, root first, every parent before its children."""
+    children: list[list[int]] = [[] for _ in parent_index]
+    root = -1
+    for row, parent in enumerate(parent_index.tolist()):
+        if parent == -1:
+            root = row
+        else:
+            children[parent].append(row)
+
+    order = [root]
+    i = 0
+    while i < len(order):
+        order.extend(children[order[i]])
+        i += 1
+    return order

@@ -1,1 +1,2 @@
 - Add the Brain Image Library dataset DOI to data/fixtures/README.md and the main README (SPEC §3.1).
+- Loader doesn't flag a root that isn't type 1 (soma).
