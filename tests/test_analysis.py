@@ -2,12 +2,13 @@ import json
 from dataclasses import asdict
 
 import numpy as np
+import pandas as pd
 import pytest
 from hypothesis import assume, given
 from hypothesis import strategies as st
 from scipy import stats
 
-from dendrometer.analysis import bonferroni, compare, one_way_anova, percent_change
+from dendrometer.analysis import bonferroni, compare, one_way_anova, percent_change, compare_groups
 
 # Whole numbers keep the arithmetic exact, so a mismatch means a wrong formula and not rounding.
 groups = st.lists(st.integers(-50, 50), min_size=2, max_size=30)
@@ -138,3 +139,57 @@ def test_adjusted_p_is_never_below_p_or_above_one(a, b):
     result = compare("x", a, b)
     assert result.p_value <= result.p_adjusted <= 1.0
     assert result.significant == (result.p_adjusted < 0.05)
+
+
+def toy_table() -> pd.DataFrame:
+    """Twelve neurons: two subregions, three communities, two of each type in every community."""
+    return pd.DataFrame({
+        "Type": ["D1", "D1", "D2", "D2"] * 3,
+        "Striatal.Subregion": ["CPr"] * 8 + ["CPi"] * 4,
+        "Striatal.Community": ["CPr_m"] * 4 + ["CPr_l"] * 4 + ["CPi_dm"] * 4,
+        "length": [10, 20, 30, 30,   40, 44, 20, 22,   10, 12, 4, 7],
+        "stems":  [5, 6, 5, 7,       4, 6, 6, 8,       5, 7, 6, 9],
+    })
+
+
+def test_groups_are_the_whole_table_then_each_subregion_and_community():
+    result = compare_groups(toy_table(), ["length"])
+    assert set(result) == {"overall", "CPr", "CPi", "CPr_m", "CPr_l", "CPi_dm"}
+
+
+def test_every_group_has_one_comparison_per_feature_in_order():
+    result = compare_groups(toy_table(), ["stems", "length"])
+    for comparisons in result.values():
+        assert [c.feature for c in comparisons] == ["stems", "length"]
+
+
+def test_each_group_uses_only_its_own_neurons():
+    result = compare_groups(toy_table(), ["length"])
+    sizes = {name: (comparisons[0].n_d1, comparisons[0].n_d2) for name, comparisons in result.items()}
+    assert sizes == {"overall": (6, 6), "CPr": (4, 4), "CPi": (2, 2), "CPr_m": (2, 2), "CPr_l": (2, 2), "CPi_dm": (2, 2)}
+    # CPr_m: D1 mean 15, D2 mean 30.  CPi_dm: D1 mean 11, D2 mean 5.5.
+    assert result["CPr_m"][0].percent_change == pytest.approx(100.0)
+    assert result["CPi_dm"][0].percent_change == pytest.approx(-50.0)
+    # CPi has one community, so the two groups hold the same neurons.
+    assert result["CPi"][0] == result["CPi_dm"][0]
+
+
+def test_a_group_matches_comparing_its_values_directly():
+    result = compare_groups(toy_table(), ["length"])
+    direct = compare("length", [40, 44], [20, 22])
+    assert result["CPr_l"][0].f_statistic == pytest.approx(direct.f_statistic)
+    assert result["CPr_l"][0].p_value == pytest.approx(direct.p_value)
+
+
+def test_the_bonferroni_factor_is_passed_down():
+    alone = compare_groups(toy_table(), ["length"], n_tests=1)["CPr_l"][0]
+    assert alone.p_adjusted == alone.p_value
+    adjusted = compare_groups(toy_table(), ["length"])["CPr_l"][0]
+    assert adjusted.p_adjusted == pytest.approx(min(alone.p_value * 31, 1.0))
+
+
+def test_a_group_with_one_type_missing_raises():
+    table = toy_table()
+    only_d1_in_cpi = table[(table["Striatal.Subregion"] != "CPi") | (table["Type"] == "D1")]
+    with pytest.raises(ValueError):
+        compare_groups(only_d1_in_cpi, ["length"])

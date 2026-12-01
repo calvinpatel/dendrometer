@@ -1,6 +1,9 @@
 """D1 vs. D2 statistics (SPEC §5, Tier 4). Pure: no reads, no writes."""
 
+from collections.abc import Sequence
+
 import numpy as np
+import pandas as pd
 from numpy.typing import ArrayLike
 from scipy import stats
 
@@ -8,6 +11,10 @@ from dendrometer.schema import Comparison
 
 N_FEATURES = 31  # the paper tests 31 features, so every p-value is multiplied by 31 (SPEC D7)
 ALPHA = 0.05     # an adjusted p-value below this counts as significant
+
+TYPE_COLUMN = "Type"  # "D1" or "D2"
+GROUP_COLUMNS = ("Striatal.Subregion", "Striatal.Community")
+OVERALL = "overall"
 
 
 def one_way_anova(a: ArrayLike, b: ArrayLike) -> tuple[float, float]:
@@ -69,3 +76,25 @@ def compare(feature: str, d1: ArrayLike, d2: ArrayLike, n_tests: int = N_FEATURE
         p_adjusted=p_adjusted,
         significant=p_adjusted < ALPHA,
     )
+
+
+def compare_features(table: pd.DataFrame, features: Sequence[str], n_tests: int = N_FEATURES) -> list[Comparison]:
+    """Compare each feature between the D1 and D2 rows of a table, in the order given."""
+    d1 = table[table[TYPE_COLUMN] == "D1"]
+    d2 = table[table[TYPE_COLUMN] == "D2"]
+    return [compare(feature, d1[feature], d2[feature], n_tests) for feature in features]
+
+
+def compare_groups(
+    table: pd.DataFrame, features: Sequence[str], n_tests: int = N_FEATURES
+) -> dict[str, list[Comparison]]:
+    """Compare D1 with D2 over the whole table, then inside each subregion and each community.
+
+    Returns {group name: one Comparison per feature}. The whole table is "overall";
+    the other groups are named by their subregion or community, e.g. "CPr" or "CPr_m".
+    """
+    slices = {OVERALL: table}
+    for column in GROUP_COLUMNS:
+        for name, rows in table.groupby(column):
+            slices[name] = rows
+    return {name: compare_features(rows, features, n_tests) for name, rows in slices.items()}

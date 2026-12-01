@@ -48,6 +48,15 @@ LAB_COLUMNS = {
 LENGTH_METRICS = ("total_length", "max_path_distance", "max_euclidean_distance")
 RELATIVE_TOLERANCE = 1e-4  # 0.01%
 
+# The 31 features the paper compares between D1 and D2, in the lab table's column order.
+LAB_FEATURES = (
+    "Bif_ampl_local", "Bif_ampl_remote", "Branch_Order", "Depth", "Sum_EucDistance", "Max_EucDistance",
+    "Fractal_Dim", "Height", "Length", "N_bifs", "N_branch", "N_stems", "N_tips", "Partition_asymmetry",
+    "Sum_PathDistance", "Max_PathDistance", "Width", "Terminal_degree", "Bif_tilt_local", "Bif_tilt_remote",
+    "Bif_torque_local", "Bif_torque_remote", "ABEL_All", "BAPL_All", "ABEL_Internal", "BAPL_Internal",
+    "ABEL_Terminal", "BAPL_Terminal", "Balancing_Factor", "Centripetal_Bias", "Convexity",
+)
+
 
 def load_lab_table(reference_dir: Path) -> pd.DataFrame:
     """The lab's table with standardized_z joined on: one row per neuron."""
