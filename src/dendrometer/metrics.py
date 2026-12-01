@@ -2,7 +2,10 @@
 
 import numpy as np
 
-from dendrometer.schema import DENDRITE, SOMA, Metrics, Morphology
+from pathlib import Path
+
+from dendrometer.schema import DENDRITE, SOMA, Metrics, Morphology, Issue
+from dendrometer.swc import load_swc, neuron_id_of
 
 def compute_metrics(m: Morphology) -> Metrics:
     """Measure one neuron. Expects a loader-built Morphology: root at row 0, parents before children."""
@@ -47,3 +50,21 @@ def compute_metrics(m: Morphology) -> Metrics:
         max_path_distance=float(path[is_dendrite].max()),
         max_euclidean_distance=float(euclidean[is_dendrite].max()),
     )
+
+
+def compute_all(swc_dir: Path) -> tuple[dict[str, Metrics], dict[str, list[Issue]]]:
+    """Measure every SWC file in a folder.
+
+    Returns metrics by neuron id, and issues by neuron id for the files that had any.
+    A file with a fatal issue gets issues but no metrics, and never stops the run.
+    """
+    metrics: dict[str, Metrics] = {}
+    issues: dict[str, list[Issue]] = {}
+    for path in sorted(swc_dir.glob("*.swc")):
+        result = load_swc(path)
+        neuron_id = neuron_id_of(path)
+        if result.issues:
+            issues[neuron_id] = result.issues
+        if result.morphology is not None:
+            metrics[neuron_id] = compute_metrics(result.morphology)
+    return metrics, issues

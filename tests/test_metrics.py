@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from dendrometer.metrics import compute_metrics
+from dendrometer.metrics import compute_metrics, compute_all
 from dendrometer.schema import Metrics
 from dendrometer.swc import parse_swc, load_swc
 
@@ -139,3 +139,11 @@ def test_fixture_identities(path):
     assert result.n_tips == result.n_bifurcations + result.n_stems
     assert result.n_branches == 2 * result.n_bifurcations + result.n_stems
     assert result.max_path_distance >= result.max_euclidean_distance
+
+
+def test_compute_all_keeps_going_past_a_bad_file(tmp_path):
+    (tmp_path / "good.swc").write_text("1 1 0 0 0 5 -1\n2 3 10 0 0 1 1\n")
+    (tmp_path / "bad.CNG.swc").write_text("not an swc file\n")
+    metrics, issues = compute_all(tmp_path)
+    assert list(metrics) == ["good"]
+    assert list(issues) == ["bad"]

@@ -5,6 +5,8 @@ from pathlib import Path
 import pandas as pd
 import re
 from typing import NamedTuple, Any
+import json
+import statistics
 
 from collections.abc import Mapping
 from dataclasses import asdict
@@ -120,3 +122,62 @@ def mismatches(
         if not matches:
             found[metric] = (ours, theirs)
     return found
+
+
+COUNT_METRICS = tuple(metric for metric in LAB_COLUMNS if metric not in LENGTH_METRICS)
+PASS_RATE = 0.99
+
+
+def load_measurements(folder: Path) -> dict[str, dict[str, Any]]:
+    """NeuroMorpho's measurements by neuron name, from a folder with one JSON file per neuron."""
+    return {path.stem: json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))}
+
+
+def tier2_report(
+    metrics: Mapping[str, Metrics], neuromorpho: Mapping[str, Mapping[str, Any]], lab: pd.DataFrame
+) -> dict[str, Any]:
+    """Compare computed metrics with both references (SPEC §5, Tier 2).
+
+    NeuroMorpho's measurements are judged. The lab's table is reported only,
+    for the neurons it has a row for.
+    """
+    lab_rows = {parse_neuron_id(row["file_path"]): row for row in lab.to_dict("records")}
+
+    failures = {metric: 0 for metric in NEUROMORPHO_FIELDS}
+    listed = []
+    lab_neurons = 0
+    count_matches = {metric: 0 for metric in COUNT_METRICS}
+    length_gaps: dict[str, list[float]] = {metric: [] for metric in LENGTH_METRICS}
+
+    for neuron_id, ours in metrics.items():
+        # Judged: NeuroMorpho.
+        for metric, (our_value, their_value) in mismatches(ours, neuromorpho[neuron_id], NEUROMORPHO_FIELDS).items():
+            failures[metric] += 1
+            listed.append({"neuron_id": neuron_id, "metric": metric, "ours": our_value, "theirs": their_value})
+
+        # Reported: the lab's table.
+        row = lab_rows.get(parse_neuron_id(neuron_id))
+        if row is None:
+            continue
+        lab_neurons += 1
+        for metric in COUNT_METRICS:
+            if getattr(ours, metric) == row[LAB_COLUMNS[metric]]:
+                count_matches[metric] += 1
+        for metric in LENGTH_METRICS:
+            theirs = float(row[LAB_COLUMNS[metric]])
+            length_gaps[metric].append(abs(getattr(ours, metric) - theirs) / theirs)
+
+    pass_rate = {metric: 1 - failed / len(metrics) for metric, failed in failures.items()}
+    lab_report: dict[str, Any] = {"neurons": lab_neurons}
+    if lab_neurons:
+        lab_report["count_match_rate"] = {metric: matched / lab_neurons for metric, matched in count_matches.items()}
+        lab_report["length_difference"] = {
+            metric: {"median": statistics.median(gaps), "largest": max(gaps)} for metric, gaps in length_gaps.items()
+        }
+
+    return {
+        "neurons": len(metrics),
+        "passed": all(rate >= PASS_RATE for rate in pass_rate.values()),
+        "neuromorpho": {"pass_rate": pass_rate, "mismatches": listed},
+        "lab": lab_report,
+    }

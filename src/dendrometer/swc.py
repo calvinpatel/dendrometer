@@ -10,9 +10,8 @@ from dendrometer.schema import DENDRITE, FATAL_CODES, Issue, IssueCode, LoadResu
 
 def load_swc(path: Path) -> LoadResult:
     """Read one SWC file. Problems come back as issues, not exceptions."""
-    neuron_id = path.name.removesuffix(".swc").removesuffix(".CNG")
     text = path.read_text(encoding="utf-8", errors="replace")
-    morphology, issues = parse_swc(text, neuron_id)
+    morphology, issues = parse_swc(text, neuron_id_of(path))
     return LoadResult(path=path, morphology=morphology, issues=issues)
 
 
@@ -201,3 +200,8 @@ def _reorder(
     old_parent = parent_index[old_rows]
     new_parent = np.where(old_parent == -1, -1, new_row[old_parent])
     return xyz[old_rows], radius[old_rows], types[old_rows], new_parent
+
+
+def neuron_id_of(path: Path) -> str:
+    """The neuron's name: the filename without .swc or .CNG.swc."""
+    return path.name.removesuffix(".swc").removesuffix(".CNG")
