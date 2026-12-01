@@ -15,4 +15,4 @@ wheels/
 # Data and results (see docs/SPEC.md §3.2)
 data/snapshot/
 data/reference/
-results/
+results/.hypothesis/
