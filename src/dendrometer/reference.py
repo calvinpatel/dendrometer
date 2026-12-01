@@ -4,7 +4,11 @@ from pathlib import Path
 
 import pandas as pd
 import re
-from typing import NamedTuple
+from typing import NamedTuple, Any
+
+from collections.abc import Mapping
+from dataclasses import asdict
+from dendrometer.schema import Metrics
 
 LAB_TABLE = "morpho_2466CPneurons_with_community.csv"
 DEPTH_TABLE = "2466CPneurons_with_standardized_z.csv"
@@ -19,6 +23,29 @@ SNAPSHOT_EXCLUDED = {
     "1192_TME07-1_30x_Str_06B_xyz-5091-4511-103":
         "NeuroMorpho holds it as two reconstructions (_a and _b); neither matches the lab's row",
 }
+
+NEUROMORPHO_FIELDS = {
+    "total_length": "length",
+    "n_stems": "n_stems",
+    "n_bifurcations": "n_bifs",
+    "n_branches": "n_branch",
+    "max_branch_order": "branch_Order",
+    "max_path_distance": "pathDistance",
+    "max_euclidean_distance": "eucDistance",
+}
+LAB_COLUMNS = {
+    "total_length": "Length",
+    "n_stems": "N_stems",
+    "n_bifurcations": "N_bifs",
+    "n_tips": "N_tips",
+    "n_branches": "N_branch",
+    "max_branch_order": "Branch_Order",
+    "max_path_distance": "Max_PathDistance",
+    "max_euclidean_distance": "Max_EucDistance",
+}
+LENGTH_METRICS = ("total_length", "max_path_distance", "max_euclidean_distance")
+RELATIVE_TOLERANCE = 1e-4  # 0.01%
+
 
 def load_lab_table(reference_dir: Path) -> pd.DataFrame:
     """The lab's table with standardized_z joined on: one row per neuron."""
@@ -71,3 +98,25 @@ def load_reconstruction_links(reference_dir: Path) -> pd.DataFrame:
 def neuromorpho_name(lab_id: str) -> str:
     """The lab's ID as NeuroMorpho.Org writes it: TME and _Str removed."""
     return lab_id.replace("_TME", "_", 1).replace("_Str_", "_", 1)
+
+
+def mismatches(
+    metrics: Metrics, reference: Mapping[str, Any], names: Mapping[str, str]
+) -> dict[str, tuple[float, float]]:
+    """Metrics that disagree with a reference, as {metric: (ours, theirs)}. Empty means all match.
+
+    `names` maps our metric names to the reference's names. Counts must match
+    exactly; lengths and distances must agree within 0.01%.
+    """
+    computed = asdict(metrics)
+    found = {}
+    for metric, their_name in names.items():
+        ours = computed[metric]
+        theirs = float(reference[their_name])
+        if metric in LENGTH_METRICS:
+            matches = abs(ours - theirs) <= RELATIVE_TOLERANCE * abs(theirs)
+        else:
+            matches = ours == theirs
+        if not matches:
+            found[metric] = (ours, theirs)
+    return found

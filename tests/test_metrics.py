@@ -1,10 +1,11 @@
 from dataclasses import asdict
+from pathlib import Path
 
 import pytest
 
 from dendrometer.metrics import compute_metrics
 from dendrometer.schema import Metrics
-from dendrometer.swc import parse_swc
+from dendrometer.swc import parse_swc, load_swc
 
 def metrics_of(text: str) -> Metrics:
     morphology, _ = parse_swc(text, "synthetic")
@@ -127,3 +128,14 @@ def test_stem_on_a_side_soma_point():
 
 def test_row_order_and_ids_do_not_change_the_answer():
     assert_metrics(metrics_of(Y_TREE_SCRAMBLED), metrics_of(Y_TREE))
+
+
+FIXTURES = sorted((Path(__file__).parents[1] / "data" / "fixtures").rglob("*.swc"))
+
+
+@pytest.mark.parametrize("path", FIXTURES, ids=lambda p: p.name)
+def test_fixture_identities(path):
+    result = compute_metrics(load_swc(path).morphology)
+    assert result.n_tips == result.n_bifurcations + result.n_stems
+    assert result.n_branches == 2 * result.n_bifurcations + result.n_stems
+    assert result.max_path_distance >= result.max_euclidean_distance
