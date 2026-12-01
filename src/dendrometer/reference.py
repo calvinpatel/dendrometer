@@ -8,9 +8,10 @@ from typing import NamedTuple, Any
 import json
 import statistics
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
-from dendrometer.schema import Metrics
+from dendrometer.analysis import OVERALL
+from dendrometer.schema import Comparison, Metrics
 
 LAB_TABLE = "morpho_2466CPneurons_with_community.csv"
 DEPTH_TABLE = "2466CPneurons_with_standardized_z.csv"
@@ -190,3 +191,47 @@ def tier2_report(
         "neuromorpho": {"pass_rate": pass_rate, "mismatches": listed},
         "lab": lab_report,
     }
+
+
+FIG3_WORKBOOK = "41593_2025_2085_MOESM4_ESM.xlsx"
+FIG3F_SHEET = "Fig.3f"
+# The workbook's name for each published number, and the Comparison field it is checked against.
+PUBLISHED_FIELDS = {"statistic": "f_statistic", "p": "p_value", "p.adjusted": "p_adjusted"}
+
+
+def load_published_statistics(reference_dir: Path) -> dict[str, dict[str, dict[str, float]]]:
+    """The paper's Fig. 3f source data as {group: {feature: {field: value}}}.
+
+    Groups are named as compare_groups names them, and fields as Comparison names them.
+    """
+    sheet = pd.read_excel(reference_dir / FIG3_WORKBOOK, sheet_name=FIG3F_SHEET, index_col="Morphometric")
+    published: dict[str, dict[str, dict[str, float]]] = {}
+    for title, column in sheet.items():
+        # A title reads "p.adjusted for Type_in_CPr", or "p.adjusted for Type" for the whole cohort.
+        kind, _, name = title.partition(" for ")
+        group = OVERALL if name == "Type" else name.removeprefix("Type_in_")
+        for feature, value in column.items():
+            published.setdefault(group, {}).setdefault(feature, {})[PUBLISHED_FIELDS[kind]] = float(value)
+    return published
+
+
+def same_to_three_figures(a: float, b: float) -> bool:
+    """Whether two numbers agree once both are written to three significant figures."""
+    return f"{a:.3g}" == f"{b:.3g}"
+
+
+def tier4a_report(
+    results: Mapping[str, Sequence[Comparison]], published: Mapping[str, Mapping[str, Mapping[str, float]]]
+) -> dict[str, Any]:
+    """Compare the D1 vs. D2 statistics with the paper's published values (SPEC §5, Tier 4a)."""
+    checked = 0
+    listed = []
+    for group, features in published.items():
+        ours = {comparison.feature: comparison for comparison in results[group]}
+        for feature, values in features.items():
+            for field, theirs in values.items():
+                checked += 1
+                mine = getattr(ours[feature], field)
+                if not same_to_three_figures(mine, theirs):
+                    listed.append({"group": group, "feature": feature, "value": field, "ours": mine, "published": theirs})
+    return {"values": checked, "passed": checked > 0 and not listed, "mismatches": listed}

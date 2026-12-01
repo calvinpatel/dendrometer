@@ -2,8 +2,17 @@
 
 import pytest
 
-from dendrometer.analysis import compare_groups
-from dendrometer.reference import CP_SUBREGIONS, LAB_COLUMNS, LAB_FEATURES, cohort, load_lab_table
+from dendrometer.analysis import compare_features, compare_groups
+from dendrometer.reference import (
+    CP_SUBREGIONS,
+    FIG3_WORKBOOK,
+    LAB_COLUMNS,
+    LAB_FEATURES,
+    cohort,
+    load_lab_table,
+    load_published_statistics,
+    tier4a_report,
+)
 
 # SPEC §5: D2 vs. D1 on the lab's values, for the metrics Dendrometer computes.
 SPEC_TABLE = {
@@ -58,3 +67,33 @@ def test_dendrometer_metrics_match_the_spec_table(lab_results):
         assert round(result.percent_change, 1) == percent, metric
         assert result.significant is significant, metric
     assert overall["Branch_Order"].p_adjusted == pytest.approx(0.052, abs=0.0005)
+
+
+@pytest.fixture(scope="module")
+def published(reference_dir):
+    if not (reference_dir / FIG3_WORKBOOK).exists():
+        pytest.skip("the paper's Fig. 3 source data is not present")
+    return load_published_statistics(reference_dir)
+
+
+def test_the_paper_publishes_the_same_groups_and_features(lab_results, published):
+    assert set(published) == set(lab_results)
+    for features in published.values():
+        assert set(features) == set(LAB_FEATURES)
+
+
+def test_tier4a_reproduces_every_published_value(lab_results, published):
+    report = tier4a_report(lab_results, published)
+    assert report["values"] == 1395  # 15 groups × 31 features × 3 numbers
+    assert report["mismatches"] == []
+    assert report["passed"] is True
+
+
+def test_tier4a_fails_without_the_surface_filter(reference_dir, published):
+    # The 2,248 CP neurons, before surface neurons are removed (SPEC §3.4, step 2).
+    lab = load_lab_table(reference_dir)
+    in_cp = lab[lab["Striatal.Subregion"].isin(CP_SUBREGIONS)]
+    assert len(in_cp) == 2248
+    report = tier4a_report({"overall": compare_features(in_cp, LAB_FEATURES)}, {"overall": published["overall"]})
+    assert report["values"] == 93  # 31 features × 3 numbers
+    assert report["passed"] is False
