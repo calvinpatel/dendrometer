@@ -313,3 +313,23 @@ def tier4b_report(
         "overall": overall,
         "significance_differs": groups,
     }
+
+
+def neuron_records(metrics: Mapping[str, Metrics], lab: pd.DataFrame) -> list[dict[str, Any]]:
+    """One JSON-ready record per measured neuron: its labels from the lab's table, then its metrics.
+
+    A neuron the lab's table has no row for keeps its metrics and gets None for each label.
+    """
+    lab_rows = {parse_neuron_id(row["file_path"]): row for row in lab.to_dict("records")}
+    in_cohort = set(cohort(lab)["file_path"])
+    records = []
+    for neuron_id, ours in metrics.items():
+        row = lab_rows.get(parse_neuron_id(neuron_id), {})
+        records.append({
+            "neuron_id": neuron_id,
+            "type": row.get(TYPE_COLUMN),
+            "subregion": row.get("Striatal.Subregion"),
+            "community": row.get("Striatal.Community"),
+            "in_cohort": row.get("file_path") in in_cohort,
+        } | asdict(ours))
+    return records

@@ -1,6 +1,6 @@
 # Dendrometer — Spec
 
-Last changed 2026-11-30 · Changes: [`SPEC_CHANGELOG.md`](./SPEC_CHANGELOG.md)
+Last changed 2026-12-01 · Changes: [`SPEC_CHANGELOG.md`](./SPEC_CHANGELOG.md)
 
 ---
 
@@ -314,7 +314,7 @@ dendrometer/
 
 ## 7. Interfaces
 
-**Library:** the functions in §4, plus `compute_all(snapshot_dir)`, which returns a metrics table and an issue report.
+**Library:** the functions in §4, plus `compute_all(swc_dir)`, which measures every SWC file in a folder (for the snapshot, `data/snapshot/swc`) and returns a metrics table and an issue report.
 
 **Command line:** `uv run dendrometer run` regenerates everything from the snapshot and the reference tables and writes it to `results/`: the metrics table, the issue report, the Tier 2 report, and the Tier 4 results. The API reads only `data/snapshot/` and `results/`.
 

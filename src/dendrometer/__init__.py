@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from dendrometer!")
+"""Dendrometer: measure neuron morphology from SWC reconstructions."""
