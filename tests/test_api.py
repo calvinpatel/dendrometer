@@ -7,6 +7,8 @@ from fastapi.testclient import TestClient
 from api.main import create_app
 from dendrometer.cli import write_results
 from dendrometer.metrics import compute_all
+from dendrometer.sholl import sholl_profile
+from dendrometer.swc import load_swc
 
 FIXTURES = Path(__file__).parents[1] / "data" / "fixtures"
 SUBREGIONS = ("CPr", "CPi", "CPc")
@@ -95,3 +97,77 @@ def test_an_unknown_neuron_is_404(client):
 def test_the_app_will_not_start_without_results(tmp_path):
     with pytest.raises(RuntimeError, match="dendrometer run"):
         create_app(tmp_path, FIXTURES / "standardized")
+
+
+def swc_path(neuron_id: str) -> Path:
+    return FIXTURES / "standardized" / f"{neuron_id}.CNG.swc"
+
+
+def test_morphology_is_the_swc_file_as_columns(client, records):
+    neuron_id = records[1]["neuron_id"]
+    response = client.get(f"/neurons/{neuron_id}/morphology")
+    assert response.status_code == 200
+    body = response.json()
+
+    expected = load_swc(swc_path(neuron_id)).morphology
+    assert body["neuron_id"] == neuron_id
+    assert body["x"] == expected.xyz[:, 0].tolist()
+    assert body["y"] == expected.xyz[:, 1].tolist()
+    assert body["z"] == expected.xyz[:, 2].tolist()
+    assert body["radius"] == expected.radius.tolist()
+    assert body["type"] == expected.types.tolist()
+    assert body["parent"] == expected.parent_index.tolist()
+
+
+def test_morphology_is_enough_to_recount_the_stems(client, records):
+    # The viewer gets no metrics from this endpoint, so the points alone must describe the tree.
+    for record in records[:5]:
+        body = client.get(f"/neurons/{record['neuron_id']}/morphology").json()
+        kinds, parents = body["type"], body["parent"]
+        assert parents[0] == -1 and kinds[0] == 1
+        assert all(0 <= parent < i for i, parent in enumerate(parents) if i > 0)  # parents come first
+        stems = sum(1 for kind, parent in zip(kinds, parents) if kind == 3 and kinds[parent] == 1)
+        assert stems == record["n_stems"]
+
+
+def test_sholl_profile_uses_a_10_micrometer_step_by_default(client, records):
+    neuron_id = records[1]["neuron_id"]
+    body = client.get(f"/neurons/{neuron_id}/sholl").json()
+
+    expected = sholl_profile(load_swc(swc_path(neuron_id)).morphology)
+    assert body["neuron_id"] == neuron_id
+    assert body["step_um"] == 10.0
+    assert body["radii"] == expected.radii.tolist()
+    assert body["crossings"] == expected.crossings.tolist()
+    assert body["radii"][:3] == [10.0, 20.0, 30.0]
+    # The last sphere is the largest one the dendrites reach.
+    assert body["radii"][-1] <= records[1]["max_euclidean_distance"] < body["radii"][-1] + 10
+
+
+def test_sholl_profile_takes_a_step(client, records):
+    body = client.get(f"/neurons/{records[1]['neuron_id']}/sholl", params={"step": 25}).json()
+    assert body["step_um"] == 25.0
+    assert body["radii"][:2] == [25.0, 50.0]
+    assert len(body["radii"]) == len(body["crossings"])
+
+
+@pytest.mark.parametrize("step", [0, -5, 0.5, 5000, "wide"])
+def test_sholl_steps_outside_1_to_1000_are_rejected(client, records, step):
+    response = client.get(f"/neurons/{records[1]['neuron_id']}/sholl", params={"step": step})
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("path", ["morphology", "sholl"])
+def test_an_unknown_neuron_has_no_morphology_or_sholl(client, path):
+    assert client.get(f"/neurons/not-a-neuron/{path}").status_code == 404
+
+
+def test_a_neuron_without_its_file_still_has_metrics(records, tmp_path):
+    write_results({"neurons.json": records, "issues.json": {}}, tmp_path / "results")
+    (tmp_path / "swc").mkdir()
+    client = TestClient(create_app(tmp_path / "results", tmp_path / "swc"))
+    neuron_id = records[0]["neuron_id"]
+    assert client.get(f"/neurons/{neuron_id}").status_code == 200
+    response = client.get(f"/neurons/{neuron_id}/morphology")
+    assert response.status_code == 404
+    assert "no SWC file" in response.json()["detail"]

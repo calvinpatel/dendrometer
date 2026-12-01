@@ -8,6 +8,10 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
+from dendrometer.schema import Morphology
+from dendrometer.sholl import sholl_profile
+from dendrometer.swc import load_swc, neuron_id_of
+
 
 class Neuron(BaseModel):
     neuron_id: str
@@ -41,6 +45,23 @@ class NeuronPage(BaseModel):
     neurons: list[Neuron]
 
 
+class MorphologyResponse(BaseModel):
+    neuron_id: str
+    x: list[float]                # µm, one entry per point; point 0 is the soma root
+    y: list[float]
+    z: list[float]
+    radius: list[float]           # µm
+    type: list[int]               # SWC type code: 1 soma, 3 dendrite
+    parent: list[int]             # position of each point's parent in these lists; -1 for the root
+
+
+class ShollResponse(BaseModel):
+    neuron_id: str
+    step_um: float
+    radii: list[float]            # µm: step, 2·step, …
+    crossings: list[int]          # dendrite segments crossing the sphere of each radius
+
+
 def create_app(results_dir: Path | None = None, swc_dir: Path | None = None) -> FastAPI:
     """Build the app. The folders default to DENDROMETER_RESULTS and DENDROMETER_SWC, then to the repo's own."""
     results_dir = Path(results_dir or os.environ.get("DENDROMETER_RESULTS", "results"))
@@ -52,6 +73,9 @@ def create_app(results_dir: Path | None = None, swc_dir: Path | None = None) -> 
     neurons = json.loads((results_dir / "neurons.json").read_text(encoding="utf-8"))
     issues = json.loads((results_dir / "issues.json").read_text(encoding="utf-8"))
     by_id = {record["neuron_id"]: record for record in neurons}
+
+    # Every SWC file by neuron id. Requests look files up here and never build a path from their input.
+    swc_files = {neuron_id_of(path): path for path in swc_dir.glob("*.swc")}
 
     app = FastAPI(title="Dendrometer", description="Neuron morphology metrics from SWC reconstructions.")
 
@@ -79,5 +103,40 @@ def create_app(results_dir: Path | None = None, swc_dir: Path | None = None) -> 
         if neuron_id not in by_id:
             raise HTTPException(status_code=404, detail=f"no neuron named {neuron_id}")
         return by_id[neuron_id] | {"issues": issues.get(neuron_id, [])}
+
+
+    def load_morphology(neuron_id: str) -> Morphology:
+        """The neuron's points, read from its SWC file. Answers 404 if the neuron or its file is unknown."""
+        if neuron_id not in by_id:
+            raise HTTPException(status_code=404, detail=f"no neuron named {neuron_id}")
+        if neuron_id not in swc_files:
+            raise HTTPException(status_code=404, detail=f"no SWC file for {neuron_id}")
+        morphology = load_swc(swc_files[neuron_id]).morphology
+        if morphology is None:
+            raise HTTPException(status_code=404, detail=f"the SWC file for {neuron_id} is unusable")
+        return morphology
+
+    @app.get("/neurons/{neuron_id}/morphology", response_model=MorphologyResponse)
+    def get_morphology(neuron_id: str):
+        m = load_morphology(neuron_id)
+        return {
+            "neuron_id": neuron_id,
+            "x": m.xyz[:, 0].tolist(),
+            "y": m.xyz[:, 1].tolist(),
+            "z": m.xyz[:, 2].tolist(),
+            "radius": m.radius.tolist(),
+            "type": m.types.tolist(),
+            "parent": m.parent_index.tolist(),
+        }
+
+    @app.get("/neurons/{neuron_id}/sholl", response_model=ShollResponse)
+    def get_sholl(neuron_id: str, step: float = Query(10.0, ge=1.0, le=1000.0)):
+        profile = sholl_profile(load_morphology(neuron_id), step)
+        return {
+            "neuron_id": neuron_id,
+            "step_um": profile.step_um,
+            "radii": profile.radii.tolist(),
+            "crossings": profile.crossings.tolist(),
+        }
 
     return app
