@@ -3,6 +3,7 @@
 import pytest
 
 from dendrometer.analysis import compare_features, compare_groups
+from dendrometer.metrics import compute_all
 from dendrometer.reference import (
     CP_SUBREGIONS,
     FIG3_WORKBOOK,
@@ -12,6 +13,9 @@ from dendrometer.reference import (
     load_lab_table,
     load_published_statistics,
     tier4a_report,
+    SNAPSHOT_EXCLUDED,
+    cohort_metrics_table,
+    tier4b_report,
 )
 
 # SPEC §5: D2 vs. D1 on the lab's values, for the metrics Dendrometer computes.
@@ -97,3 +101,24 @@ def test_tier4a_fails_without_the_surface_filter(reference_dir, published):
     report = tier4a_report({"overall": compare_features(in_cp, LAB_FEATURES)}, {"overall": published["overall"]})
     assert report["values"] == 93  # 31 features × 3 numbers
     assert report["passed"] is False
+
+
+@pytest.fixture(scope="module")
+def snapshot_table(snapshot_dir, reference_dir):
+    metrics, _ = compute_all(snapshot_dir / "swc")
+    return cohort_metrics_table(metrics, cohort(load_lab_table(reference_dir)))
+
+
+def test_every_cohort_neuron_but_one_joins_its_metrics(snapshot_table):
+    table, not_joined = snapshot_table
+    assert not_joined == list(SNAPSHOT_EXCLUDED)
+    assert len(table) == 1870
+    assert table["Type"].value_counts().to_dict() == {"D1": 1017, "D2": 853}
+    assert table["Striatal.Subregion"].value_counts().to_dict() == {"CPi": 951, "CPc": 640, "CPr": 279}
+
+
+def test_tier4b_agrees_with_tier4a(snapshot_table, lab_results):
+    table, not_joined = snapshot_table
+    report = tier4b_report(lab_results, compare_groups(table, list(LAB_COLUMNS)), not_joined)
+    assert report["neurons"] == 1870
+    assert report["passed"] is True

@@ -10,7 +10,7 @@ import statistics
 
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
-from dendrometer.analysis import OVERALL
+from dendrometer.analysis import GROUP_COLUMNS, OVERALL, TYPE_COLUMN
 from dendrometer.schema import Comparison, Metrics
 
 LAB_TABLE = "morpho_2466CPneurons_with_community.csv"
@@ -235,3 +235,81 @@ def tier4a_report(
                 if not same_to_three_figures(mine, theirs):
                     listed.append({"group": group, "feature": feature, "value": field, "ours": mine, "published": theirs})
     return {"values": checked, "passed": checked > 0 and not listed, "mismatches": listed}
+
+
+LABEL_COLUMNS = ("file_path", TYPE_COLUMN, *GROUP_COLUMNS)
+# Tier 4b reports a change in significance for these metrics without failing (SPEC §5).
+SIGNIFICANCE_MAY_DIFFER = ("max_branch_order",)
+
+
+def cohort_metrics_table(metrics: Mapping[str, Metrics], lab_cohort: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+    """The cohort's labels with our metrics joined on, one row per neuron.
+
+    Also returns the lab IDs of cohort neurons we have no metrics for, so none is dropped silently.
+    """
+    by_key = {parse_neuron_id(neuron_id): ours for neuron_id, ours in metrics.items()}
+    rows = []
+    not_joined = []
+    for row in lab_cohort.to_dict("records"):
+        ours = by_key.get(parse_neuron_id(row["file_path"]))
+        if ours is None:
+            not_joined.append(row["file_path"])
+        else:
+            rows.append({label: row[label] for label in LABEL_COLUMNS} | asdict(ours))
+    return pd.DataFrame(rows, columns=[*LABEL_COLUMNS, *LAB_COLUMNS]), not_joined
+
+
+def _summary(comparison: Comparison) -> dict[str, Any]:
+    return {
+        "percent_change": comparison.percent_change,
+        "p_adjusted": comparison.p_adjusted,
+        "significant": comparison.significant,
+    }
+
+
+def _agreement(on_lab: Sequence[Comparison], on_ours: Sequence[Comparison]) -> list[dict[str, Any]]:
+    """One row per metric: the result on the lab's values, the result on ours, and whether they agree."""
+    lab = {comparison.feature: comparison for comparison in on_lab}
+    ours = {comparison.feature: comparison for comparison in on_ours}
+    rows = []
+    for metric, column in LAB_COLUMNS.items():
+        theirs, mine = lab[column], ours[metric]
+        rows.append({
+            "metric": metric,
+            "lab": _summary(theirs),
+            "ours": _summary(mine),
+            "same_direction": (theirs.percent_change > 0) == (mine.percent_change > 0),
+            "same_significance": theirs.significant == mine.significant,
+        })
+    return rows
+
+
+def tier4b_report(
+    on_lab: Mapping[str, Sequence[Comparison]],
+    on_ours: Mapping[str, Sequence[Comparison]],
+    not_joined: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Compare the analysis on our metrics with the same analysis on the lab's values (SPEC §5, Tier 4b).
+
+    Judged on the overall group: every metric must point the same way and have the same
+    significance, except that a change in significance for max_branch_order is only reported.
+    Subregions and communities are reported, not judged.
+    """
+    overall = _agreement(on_lab[OVERALL], on_ours[OVERALL])
+    passed = all(
+        row["same_direction"] and (row["same_significance"] or row["metric"] in SIGNIFICANCE_MAY_DIFFER)
+        for row in overall
+    )
+    groups = {
+        group: [row["metric"] for row in _agreement(on_lab[group], on_ours[group]) if not row["same_significance"]]
+        for group in on_ours
+        if group != OVERALL
+    }
+    first = on_ours[OVERALL][0]
+    return {
+        "neurons": first.n_d1 + first.n_d2,
+        "not_joined": list(not_joined),
+        "passed": passed,
+        "overall": overall,
+        "significance_differs": groups,
+    }
