@@ -1,6 +1,6 @@
 # Dendrometer — Spec
 
-Last changed 2026-11-27 · Changes: [`SPEC_CHANGELOG.md`](./SPEC_CHANGELOG.md)
+Last changed 2026-11-30 · Changes: [`SPEC_CHANGELOG.md`](./SPEC_CHANGELOG.md)
 
 ---
 
@@ -80,7 +80,7 @@ The one neuron left out is `1192_TME07-1_30x_Str_06B_xyz-5091-4511-103`, a D2 ne
 NeuroMorpho serves two versions of every reconstruction:
 
 - The **original** file is the lab's final reconstruction. Metrics computed from it match the lab's table exactly.
-- The **standardized** file is NeuroMorpho's processed copy. It flips two axes, re-centers the file on a soma center about 2 µm from the lab's, and rounds some coordinates. The root is still at the origin, but every dendrite point sits about 2 µm differently relative to it. On the two neurons checked, counts are unchanged, and lengths and distances shift by up to 0.7% from the lab's values.
+- The **standardized** file is NeuroMorpho's processed copy. It flips two axes, re-centers the file on a soma center about 2 µm from the lab's, and rounds some coordinates. The root is still at the origin, but every dendrite point sits about 2 µm differently relative to it. For most neurons the counts are unchanged and lengths and distances shift by under 1% from the lab's values. But NeuroMorpho's file is not always the same reconstruction as the one behind the lab's table: for 101 of the 2,465 snapshot neurons (80 in the cohort) at least one count differs, 105 differ in total length by more than 1%, and 6 by more than 5%. The count differences are concentrated in `TME07-1` (63 neurons) and absent from `TME08-1` and `TME09-1`.
 
 The snapshot uses standardized files because NeuroMorpho suspended programmatic access to original files in November 2026. Original files can still be downloaded by hand, one neuron at a time. Once v1 has shipped and a script can fetch them again, from NeuroMorpho or from BIL, the snapshot is swapped for original files (decision D11).
 
@@ -177,7 +177,7 @@ All lengths are in micrometers, and the SWC coordinates need no scaling. Convent
 
 These reproduce both sets of reference values on the neurons checked (§5): the lab's values from original files, and NeuroMorpho's from a standardized file.
 
-- **Soma:** points with SWC type 1. The root is the soma center, and every distance is measured from it. The two other soma points are children of the root with no children of their own. Every metric counts dendrite points only, so they never count as stems or tips.
+- **Soma:** points with SWC type 1. The root is the soma center, and every distance is measured from it. The two other soma points are children of the root. In two snapshot files (neurons 1059 and 1185 of `TME10-3`) one of them has dendrites attached. Those dendrites are stems, and their path distance runs along the tree from the root through that soma point, which matches NeuroMorpho's value for 1185. Every metric counts dendrite points only, so soma points never count as stems or tips.
 - **Stem segments:** total length and path distance include the segment from the soma root to each stem's first point. Leaving it out makes total length about 5% short of the reference.
 - **Branch order:** stems are order 0, and the reference value is the per-neuron maximum. The reference table requires the starting point: 64 neurons have more bifurcations than a count starting at 1 would allow.
 - **Multifurcations:** a dendrite point with three or more children is reported as a warning and treated as one branch point. It adds one to `n_bifurcations`, each child starts a new branch, and each child's branch order is one more than its parent's. The reference trees have none (the tip identity in §5 holds for all 2,466 neurons), so this rule has no reference value behind it. The two count identities in §5 hold only for trees without multifurcations.
@@ -224,11 +224,11 @@ All three identities hold for all 2,466 rows of the lab's table.
 
 **Tier 2 — Reference values.** Compute metrics for every snapshot neuron and compare them against two references.
 
-- **NeuroMorpho's measurements,** which were computed from the same standardized files. Counts must match exactly. Lengths and distances must agree within 0.01% relative difference. NeuroMorpho publishes no tip count, so `n_tips` is checked against the lab's table only.
-- **The lab's table,** which was computed from the original files. Counts must match exactly. Lengths and distances are reported but not judged, because standardization moves every dendrite point about 2 µm relative to the soma root. A shift that size can exceed 1% of the largest straight-line distance, which is under 200 µm for 96% of these neurons. The report gives the median and largest difference for each of the three.
+- **NeuroMorpho's measurements,** which were computed from the same standardized files. Counts must match exactly. Lengths and distances must agree within 0.01% relative difference. NeuroMorpho publishes no tip count, so `n_tips` is judged only on the original-file fixtures.
+- **The lab's table,** which was computed from the original files. Nothing is judged against it while the snapshot holds standardized files, because the differences are in the files and not the metrics (§3.2). The report gives, for each count, the share of neurons that match the lab's value, and for each length and distance, the median and largest difference.
 - **Original-file fixtures.** For the original files in the fixture set, all eight metrics must match the lab's table: counts exactly, and lengths and distances within 0.01%.
 - The output is a report with the per-metric pass rate against each reference and a list of mismatches.
-- **Pass:** at least 99% of neurons within tolerance for each judged metric against each reference. The report lists every mismatch, and the ones inside the remaining 1% don't have to be explained.
+- **Pass:** at least 99% of neurons within tolerance for each metric against NeuroMorpho's measurements, and every original-file fixture matching the lab's table. The report lists every mismatch against NeuroMorpho, and the ones inside the remaining 1% don't have to be explained.
 
 Checks by hand before the build, on neurons 154 and 318 of `TME07-1`:
 
@@ -236,7 +236,7 @@ Checks by hand before the build, on neurons 154 and 318 of `TME07-1`:
 - From the standardized files, the counts match the lab's table exactly, and the lengths and distances are within 0.7%.
 - From the standardized file of neuron 154, the seven metrics NeuroMorpho publishes match its values to the two decimal places it shows.
 
-After the snapshot is swapped for original files (decision D11), lengths and distances are judged against the lab's table at 0.01%, and the comparison with NeuroMorpho's measurements is dropped.
+After the snapshot is swapped for original files (decision D11), counts, lengths and distances are judged against the lab's table (counts exactly, the rest at 0.01%), and the comparison with NeuroMorpho's measurements is dropped.
 
 **Tier 3 — Sholl geometry.** Synthetic shapes with known answers:
 
@@ -255,7 +255,7 @@ After the snapshot is swapped for original files (decision D11), lengths and dis
   The percent change reported for each feature is `(mean D2 − mean D1) / mean D1 × 100`. The paper publishes it only in the figure, so it has no numeric check.
 - **4b, end to end.** Run the same analysis on Dendrometer's eight computed metrics, for the 1,870 cohort neurons in the snapshot (§3.4). It keeps the Bonferroni factor of 31, so its adjusted p-values are comparable with 4a's. It is judged on the overall comparison: direction and significance must agree with 4a for each metric, with the one exception noted under the table. Results within subregions and communities are reported, not judged.
 
-On the lab's values, the cohort gives these results for the metrics Dendrometer computes. The significance column matches the published values. Tier 4b must reproduce the direction and significance of each. Standardized files may shift the percent changes for the three length and distance metrics slightly:
+On the lab's values, the cohort gives these results for the metrics Dendrometer computes. The significance column matches the published values. Tier 4b must reproduce the direction and significance of each. NeuroMorpho's files may shift the percent changes slightly, for counts as well as lengths and distances, because 80 cohort neurons differ from the lab's reconstruction in at least one count (§3.2):
 
 | Metric | D2 vs. D1 | Significant |
 |---|---|---|

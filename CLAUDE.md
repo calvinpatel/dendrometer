@@ -25,7 +25,7 @@
 - Total length and path distance include each stem's first segment, from the soma root.
 - Every distance is measured from the soma root.
 - Branch order starts at 0 for stems.
-- The snapshot holds NeuroMorpho's standardized files. They match NeuroMorpho's measurements closely but sit a little off the lab's table on lengths and distances (up to 0.7% on the two neurons checked). That gap is expected; don't tune the metrics to close it.
+- The snapshot holds NeuroMorpho's standardized files. They match NeuroMorpho's measurements but not always the lab's table: about 4% of neurons differ in a count, and a few differ a lot in length. That gap is in the files and is expected; don't tune the metrics to close it.
 - Tests never touch the network. Tests that need the full data skip when it's absent, as it is in CI.
 - Never commit anything from `data/reference/`. The lab's tables and the paper's workbooks have no license that allows it.
 - The fetch script uses NeuroMorpho's API and direct file URLs only, sends a named User-Agent, and waits between requests. It never requests a `.jsp` page, which gets the client blocked.

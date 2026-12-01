@@ -1,2 +1,3 @@
 - Add the Brain Image Library dataset DOI to data/fixtures/README.md and the main README (SPEC §3.1).
 - Loader doesn't flag a root that isn't type 1 (soma).
+- Download NeuroMorpho's original file for 351 of TME10-1 and compare it with the lab's row. If it also differs, swapping the snapshot to original files won't close the gap for those neurons.
