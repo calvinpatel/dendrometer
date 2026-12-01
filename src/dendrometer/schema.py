@@ -77,3 +77,16 @@ class ShollProfile:
     step_um: float
     radii: np.ndarray       # (k,) float, µm: step, 2·step, …
     crossings: np.ndarray   # (k,) int
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """One feature compared between D1 and D2 neurons (SPEC §5, Tier 4)."""
+    feature: str
+    n_d1: int
+    n_d2: int
+    percent_change: float   # (mean D2 − mean D1) / mean D1 × 100
+    f_statistic: float
+    p_value: float
+    p_adjusted: float       # Bonferroni: p × number of features tested, capped at 1
+    significant: bool            # p_adjusted < 0.05
