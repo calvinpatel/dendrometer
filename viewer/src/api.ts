@@ -9,13 +9,13 @@ export interface Neuron {
   subregion: string | null
   community: string | null
   in_cohort: boolean
-  total_length: number // µm
+  total_length: number          // µm
   n_stems: number
   n_bifurcations: number
   n_tips: number
   n_branches: number
   max_branch_order: number
-  max_path_distance: number // µm
+  max_path_distance: number      // µm
   max_euclidean_distance: number // µm
 }
 
@@ -29,6 +29,18 @@ export interface NeuronPage {
 export interface Health {
   status: string
   neurons: number
+}
+
+/** One neuron's points as parallel lists: entry i of each list describes point i. Point 0 is the soma root. */
+export interface Morphology {
+  neuron_id: string
+  x: number[]             // µm
+  y: number[]
+  z: number[]
+  radius: number[]        // µm
+  type: number[]          // SWC type code: 1 soma, 3 dendrite
+  parent: number[]        // position of each point's parent in these lists; -1 for the root
+  branch_order: number[]  // 0 on a stem, one more past each bifurcation; 0 for soma points
 }
 
 export interface NeuronFilters {
@@ -61,4 +73,8 @@ export function fetchHealth(): Promise<Health> {
 
 export function fetchNeurons(filters: NeuronFilters = {}): Promise<NeuronPage> {
   return getJson<NeuronPage>(neuronsUrl(filters))
+}
+
+export function fetchMorphology(neuronId: string): Promise<Morphology> {
+  return getJson<Morphology>(`/neurons/${encodeURIComponent(neuronId)}/morphology`)
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchHealth, fetchNeurons, neuronsUrl } from './api.ts'
+import { fetchHealth, fetchNeurons, neuronsUrl, fetchMorphology } from './api.ts'
 
 /** Replace the browser's `fetch` with one that always gives this answer, and return it so calls can be inspected. */
 function stubFetch(status: number, body: unknown) {
@@ -56,5 +56,20 @@ describe('fetchHealth', () => {
     const fake = stubFetch(200, { status: 'ok', neurons: 2465 })
     await expect(fetchHealth()).resolves.toEqual({ status: 'ok', neurons: 2465 })
     expect(fake).toHaveBeenCalledExactlyOnceWith('/health')
+  })
+})
+
+describe('fetchMorphology', () => {
+  it('asks for one neuron by id', async () => {
+    const points = { neuron_id: 'n1', x: [0], y: [0], z: [0], radius: [1], type: [1], parent: [-1], branch_order: [0] }
+    const fake = stubFetch(200, points)
+    await expect(fetchMorphology('n1')).resolves.toEqual(points)
+    expect(fake).toHaveBeenCalledExactlyOnceWith('/neurons/n1/morphology')
+  })
+
+  it('escapes an id so it stays one path segment', async () => {
+    const fake = stubFetch(404, { detail: 'no neuron' })
+    await expect(fetchMorphology('my neuron/2')).rejects.toThrow('answered 404')
+    expect(fake).toHaveBeenCalledExactlyOnceWith('/neurons/my%20neuron%2F2/morphology')
   })
 })

@@ -3,3 +3,4 @@
 - Download NeuroMorpho's original file for 351 of TME10-1 and compare it with the lab's row. If it also differs, swapping the snapshot to original files won't close the gap for those neurons.
 - Move FastAPI and uvicorn out of the library's dependencies before a PyPI release.
 - The viewer's subregion list is hardcoded in viewer/src/browser.ts. Serve it from the API if the snapshot's labels change.
+- Load the 3D view lazily (React.lazy) so the neuron list appears before the 1.9 MB Plotly bundle.

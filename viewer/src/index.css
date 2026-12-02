@@ -19,7 +19,7 @@ main {
 /* The browser on the left, the selected neuron on the right. */
 .layout {
   display: grid;
-  grid-template-columns: minmax(30rem, 2fr) 3fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 2rem;
   align-items: start;
 }
@@ -46,6 +46,11 @@ main {
 table {
   border-collapse: collapse;
   width: 100%;
+  font-size: 0.9rem;
+}
+
+th {
+  white-space: nowrap;
 }
 
 th,
@@ -74,6 +79,8 @@ button.link {
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
 }
 
 .detail {
@@ -84,4 +91,8 @@ button.link {
 .detail h2 {
   margin-top: 0;
   overflow-wrap: anywhere;
+}
+
+.morphology {
+  height: 36rem;
 }

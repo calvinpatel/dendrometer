@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "plotly.js-gl3d-dist-min": "^4.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
