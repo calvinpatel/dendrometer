@@ -8,11 +8,12 @@ const DENDRITE = 3
 /** Orders at or above this share the last color. 65 of the 2,465 snapshot neurons go higher. */
 export const ORDER_CAP = 7
 
-// One blue ramp per background, order 0 nearest the background's own lightness and stepping away from it.
-// Each passed the dataviz ordinal checks: one hue, even lightness steps, and at least 2:1 against the page.
+// The viridis colormap, trimmed per background so every step stays readable against the page.
+// Order 0 sits nearest the background's own lightness and each order steps away from it, changing
+// hue as well as lightness: one blue ramp was tried first and its steps were too alike on thin lines.
 export const ORDER_COLORS = {
-  light: ['#84b9f3', '#72a5dd', '#6190c8', '#4f7cb2', '#3d679d', '#2b5387', '#1a3e72', '#082a5c'],
-  dark: ['#1757ac', '#336cb8', '#4f82c3', '#6b97cf', '#88acdb', '#a4c1e7', '#c0d7f2', '#dcecfe'],
+  light: ['#5ec962', '#2db27d', '#1f998a', '#277f8e', '#32658e', '#3f4788', '#482677', '#440154'],
+  dark: ['#3e4989', '#31678e', '#26828e', '#1e9d89', '#35b779', '#6ccd5a', '#b5de2b', '#fde725'],
 }
 
 const SOMA_COLOR = '#888780'
@@ -91,7 +92,7 @@ export function sceneLayout(dark: boolean) {
   return {
     paper_bgcolor: 'rgba(0,0,0,0)',
     font: { color: ink },
-    margin: { l: 0, r: 0, t: 0, b: 0 },
+    margin: { l: 0, r: 0, t: 32, b: 0 }, // the top strip keeps Plotly's toolbar off the legend
     showlegend: true,
     // 'data' gives one micrometer the same length on every axis, so the neuron keeps its true shape.
     scene: { aspectmode: 'data', xaxis: axis('x (µm)'), yaxis: axis('y (µm)'), zaxis: axis('z (µm)') },
