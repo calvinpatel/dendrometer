@@ -24,3 +24,17 @@ jobs:
 
       - name: Run tests
         run: uv run pytest -rs
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Make the data folders the image expects
+        run: mkdir -p data/snapshot/swc results
+
+      - name: Build the image
+        run: docker build -t dendrometer .
+
+      - name: Check the image can import the app
+        run: docker run --rm dendrometer python -c "import api.main"
