@@ -166,6 +166,18 @@ def test_morphology_is_enough_to_recount_the_stems(client, records):
         assert stems == record["n_stems"]
 
 
+def test_morphology_has_a_branch_order_for_every_point(client, records):
+    # The viewer colors by this. Its largest value must be the metric the same neuron reports.
+    for record in records:
+        body = client.get(f"/neurons/{record['neuron_id']}/morphology").json()
+        orders = body["branch_order"]
+        assert len(orders) == len(body["x"])
+        assert max(orders) == record["max_branch_order"]
+        assert all(order == 0 for order, kind in zip(orders, body["type"]) if kind == 1)  # soma points
+        # Walking from parent to child, the order stays the same or goes up by one.
+        assert all(orders[i] - orders[parent] in (0, 1) for i, parent in enumerate(body["parent"]) if parent >= 0)
+
+
 def test_sholl_profile_uses_a_10_micrometer_step_by_default(client, records):
     neuron_id = records[1]["neuron_id"]
     body = client.get(f"/neurons/{neuron_id}/sholl").json()

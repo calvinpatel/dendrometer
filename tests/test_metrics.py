@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from dendrometer.metrics import compute_metrics, compute_all
+from dendrometer.metrics import branch_orders, compute_metrics, compute_all
 from dendrometer.schema import Metrics
 from dendrometer.swc import parse_swc, load_swc
 
@@ -130,6 +130,39 @@ def test_row_order_and_ids_do_not_change_the_answer():
     assert_metrics(metrics_of(Y_TREE_SCRAMBLED), metrics_of(Y_TREE))
 
 
+# A type-2 (axon) point hanging off a dendrite. It is kept but not measured, so point 2 is not a bifurcation.
+OTHER_TYPE_CHILD = """\
+1 1  0  0 0 5 -1
+2 3 10  0 0 1  1
+3 3 20  0 0 1  2
+4 2 10 10 0 1  2
+"""
+
+
+def orders_of(text: str) -> list[int]:
+    morphology, _ = parse_swc(text, "synthetic")
+    return branch_orders(morphology).tolist()
+
+
+@pytest.mark.parametrize("text, expected", [
+    (SINGLE_STEM,    [0, 0, 0]),
+    (Y_TREE,         [0, 0, 0, 0, 0, 1, 1]),         # three soma points, the stem, then the two daughters
+    (ASYMMETRIC,     [0, 0, 0, 1, 1, 2, 2, 0]),      # the last point is the second stem
+    (BENT_CHAIN,     [0, 0, 0, 0]),
+    (TRIFURCATION,   [0, 0, 1, 1, 1]),               # one branch point, however many children
+    (SIDE_SOMA_STEM, [0, 0, 0, 0, 0]),               # a dendrite on a side soma point is still a stem
+    (OTHER_TYPE_CHILD, [0, 0, 0, 0]),                # only dendrite children make a bifurcation
+], ids=["single stem", "Y", "asymmetric", "bent chain", "trifurcation", "side soma stem", "other-type child"])
+def test_branch_order_of_every_point(text, expected):
+    assert orders_of(text) == expected
+
+
+def test_branch_orders_follow_the_points_when_rows_are_shuffled():
+    # The loader puts parents first, so the orders come back in its row order, not the file's.
+    assert sorted(orders_of(Y_TREE_SCRAMBLED)) == sorted(orders_of(Y_TREE))
+    assert max(orders_of(Y_TREE_SCRAMBLED)) == 1
+
+
 FIXTURES = sorted((Path(__file__).parents[1] / "data" / "fixtures").rglob("*.swc"))
 
 
@@ -139,6 +172,15 @@ def test_fixture_identities(path):
     assert result.n_tips == result.n_bifurcations + result.n_stems
     assert result.n_branches == 2 * result.n_bifurcations + result.n_stems
     assert result.max_path_distance >= result.max_euclidean_distance
+
+
+@pytest.mark.parametrize("path", FIXTURES, ids=lambda p: p.name)
+def test_fixture_branch_orders_agree_with_the_metric(path):
+    morphology = load_swc(path).morphology
+    order = branch_orders(morphology)
+    assert len(order) == len(morphology.parent_index)
+    assert order.max() == compute_metrics(morphology).max_branch_order
+    assert set(order.tolist()) == set(range(order.max() + 1))  # no order is skipped on the way up
 
 
 def test_compute_all_keeps_going_past_a_bad_file(tmp_path):

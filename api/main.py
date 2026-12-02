@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from dendrometer.schema import Morphology
 from dendrometer.sholl import sholl_profile
 from dendrometer.swc import load_swc, neuron_id_of, parse_swc
-from dendrometer.metrics import compute_metrics
+from dendrometer.metrics import branch_orders, compute_metrics
 
 RESULT_FILES = ("neurons.json", "issues.json", "tier2.json", "tier4.json")
 MAX_UPLOAD_BYTES = 2_000_000  # about twenty times the largest file in the fixture set
@@ -20,7 +20,7 @@ MAX_UPLOAD_BYTES = 2_000_000  # about twenty times the largest file in the fixtu
 
 class Neuron(BaseModel):
     neuron_id: str
-    type: str | None              # "D1" or "D2"
+    type: str | None                   # "D1" or "D2"
     subregion: str | None
     community: str | None
     in_cohort: bool
@@ -63,15 +63,16 @@ class MorphologyResponse(BaseModel):
     y: list[float]
     z: list[float]
     radius: list[float]           # µm
-    type: list[int]               # SWC type code: 1 soma, 3 dendrite
-    parent: list[int]             # position of each point's parent in these lists; -1 for the root
+    type: list[int]                    # SWC type code: 1 soma, 3 dendrite
+    parent: list[int]                  # position of each point's parent in these lists; -1 for the root
+    branch_order: list[int]            # 0 on a stem, one more past each bifurcation; 0 for soma points
 
 
 class ShollResponse(BaseModel):
     neuron_id: str
     step_um: float
     radii: list[float]            # µm: step, 2·step, …
-    crossings: list[int]          # dendrite segments crossing the sphere of each radius
+    crossings: list[int]               # dendrite segments crossing the sphere of each radius
 
 
 def create_app(results_dir: Path | None = None, swc_dir: Path | None = None) -> FastAPI:
@@ -146,6 +147,7 @@ def create_app(results_dir: Path | None = None, swc_dir: Path | None = None) -> 
             "radius": m.radius.tolist(),
             "type": m.types.tolist(),
             "parent": m.parent_index.tolist(),
+            "branch_order": branch_orders(m).tolist(),
         }
 
     @app.get("/neurons/{neuron_id}/sholl", response_model=ShollResponse)

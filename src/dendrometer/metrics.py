@@ -7,6 +7,30 @@ from pathlib import Path
 from dendrometer.schema import DENDRITE, SOMA, Metrics, Morphology, Issue
 from dendrometer.swc import load_swc, neuron_id_of
 
+def dendrite_children(m: Morphology) -> np.ndarray:
+    """How many dendrite children each point has. Two or more makes a dendrite point a bifurcation."""
+    is_child = (m.parent_index >= 0) & (m.types == DENDRITE)
+    return np.bincount(m.parent_index[is_child], minlength=len(m.parent_index))
+
+
+def branch_orders(m: Morphology) -> np.ndarray:
+    """Branch order of every point (SPEC §2): 0 on a stem, one more past each bifurcation. Soma points get 0.
+
+    Expects a loader-built Morphology: root at row 0, parents before children.
+    """
+    parent = m.parent_index
+    is_dendrite = m.types == DENDRITE
+    is_bifurcation = is_dendrite & (dendrite_children(m) >= 2)
+
+    # One forward pass, because parents come first: a point's parent already has its order.
+    order = np.zeros(len(parent), dtype=int)
+    for i in range(1, len(parent)):
+        p = parent[i]
+        if is_dendrite[i] and is_dendrite[p]:
+            order[i] = order[p] + is_bifurcation[p]
+    return order
+
+
 def compute_metrics(m: Morphology) -> Metrics:
     """Measure one neuron. Expects a loader-built Morphology: root at row 0, parents before children."""
     parent = m.parent_index
@@ -19,7 +43,7 @@ def compute_metrics(m: Morphology) -> Metrics:
     segment[has_parent] = np.linalg.norm(m.xyz[has_parent] - m.xyz[parent[has_parent]], axis=1)
 
     # 2. Dendrite children of each point.
-    n_children = np.bincount(parent[has_parent & is_dendrite], minlength=n)
+    n_children = dendrite_children(m)
 
     # 3. Point kinds. Every metric counts dendrite points only.
     parent_is_soma = np.zeros(n, dtype=bool)
@@ -28,14 +52,11 @@ def compute_metrics(m: Morphology) -> Metrics:
     is_bifurcation = is_dendrite & (n_children >= 2)
     is_tip = is_dendrite & (n_children == 0)
 
-    # 4. Path distance and branch order: one forward pass, because parents come first.
+    # 4. Path distance: one forward pass, because parents come first. Branch order has its own.
     path = np.zeros(n)
-    order = np.zeros(n, dtype=int)
     for i in range(1, n):
-        p = parent[i]
-        path[i] = path[p] + segment[i]
-        if is_dendrite[i] & is_dendrite[p]:
-            order[i] = order[p] + (1 if is_bifurcation[p] else 0)
+        path[i] = path[parent[i]] + segment[i]
+    order = branch_orders(m)
 
     # 5. Straight-line distance from the soma root.
     euclidean = np.linalg.norm(m.xyz - m.xyz[0], axis=1)
