@@ -1,6 +1,8 @@
 from dataclasses import asdict
 from pathlib import Path
 
+import pandas as pd
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -9,6 +11,7 @@ from dendrometer.cli import write_results
 from dendrometer.metrics import compute_all
 from dendrometer.sholl import sholl_profile
 from dendrometer.swc import load_swc
+from dendrometer.reference import load_measurements, tier2_report
 
 FIXTURES = Path(__file__).parents[1] / "data" / "fixtures"
 SUBREGIONS = ("CPr", "CPi", "CPc")
@@ -27,11 +30,42 @@ def records() -> list[dict]:
     ]
 
 
+TIER4 = {
+    "tier4a": {"values": 1395, "passed": True, "mismatches": []},
+    "tier4b": {
+        "neurons": 1870,
+        "not_joined": ["1192_TME07-1_30x_Str_06B_xyz-5091-4511-103"],
+        "passed": True,
+        "overall": [{
+            "metric": "n_stems",
+            "lab": {"percent_change": -5.1, "p_adjusted": 0.0042, "significant": True},
+            "ours": {"percent_change": -4.9, "p_adjusted": 0.0081, "significant": True},
+            "same_direction": True,
+            "same_significance": True,
+        }],
+        "significance_differs": {"CPr": []},
+    },
+    "comparisons": {"overall": []},
+}
+
+
 @pytest.fixture(scope="module")
-def client(records, tmp_path_factory) -> TestClient:
+def tier2() -> dict:
+    """A real Tier 2 report, on the fixture files and their NeuroMorpho measurements."""
+    metrics, _ = compute_all(FIXTURES / "standardized")
+    return tier2_report(metrics, load_measurements(FIXTURES / "measurements"), pd.read_csv(FIXTURES / "lab_values.csv"))
+
+
+def results(records, tier2, issues=None, tier4=TIER4) -> dict:
+    """The four files `dendrometer run` writes."""
+    return {"neurons.json": records, "issues.json": issues or {}, "tier2.json": tier2, "tier4.json": tier4}
+
+
+@pytest.fixture(scope="module")
+def client(records, tier2, tmp_path_factory) -> TestClient:
     results_dir = tmp_path_factory.mktemp("results")
     flagged = {records[0]["neuron_id"]: [{"code": "DUPLICATE_POINT", "detail": "points 4 and 5 share coordinates"}]}
-    write_results({"neurons.json": records, "issues.json": flagged}, results_dir)
+    write_results(results(records, tier2, issues=flagged), results_dir)
     return TestClient(create_app(results_dir, FIXTURES / "standardized"))
 
 
@@ -162,8 +196,8 @@ def test_an_unknown_neuron_has_no_morphology_or_sholl(client, path):
     assert client.get(f"/neurons/not-a-neuron/{path}").status_code == 404
 
 
-def test_a_neuron_without_its_file_still_has_metrics(records, tmp_path):
-    write_results({"neurons.json": records, "issues.json": {}}, tmp_path / "results")
+def test_a_neuron_without_its_file_still_has_metrics(records, tier2, tmp_path):
+    write_results(results(records, tier2), tmp_path / "results")
     (tmp_path / "swc").mkdir()
     client = TestClient(create_app(tmp_path / "results", tmp_path / "swc"))
     neuron_id = records[0]["neuron_id"]
@@ -171,3 +205,34 @@ def test_a_neuron_without_its_file_still_has_metrics(records, tmp_path):
     response = client.get(f"/neurons/{neuron_id}/morphology")
     assert response.status_code == 404
     assert "no SWC file" in response.json()["detail"]
+
+
+def test_validation_serves_the_three_reports(client, tier2):
+    response = client.get("/validation")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["passed"] is True
+    assert body["tier2"] == tier2
+    assert body["tier2"]["neurons"] == 20 and body["tier2"]["neuromorpho"]["mismatches"] == []
+    assert body["tier4a"] == TIER4["tier4a"]
+    assert body["tier4b"] == TIER4["tier4b"]
+    assert set(body) == {"passed", "tier2", "tier4a", "tier4b"}  # the per-group comparisons stay out of the summary
+
+
+@pytest.mark.parametrize("failing", ["tier2", "tier4a", "tier4b"])
+def test_validation_fails_overall_when_any_tier_fails(records, tier2, tmp_path, failing):
+    tier4 = {name: dict(report) for name, report in TIER4.items()}
+    if failing == "tier2":
+        tier2 = tier2 | {"passed": False}
+    else:
+        tier4[failing]["passed"] = False
+    write_results(results(records, tier2, tier4=tier4), tmp_path)
+    body = TestClient(create_app(tmp_path, FIXTURES / "standardized")).get("/validation").json()
+    assert body["passed"] is False
+    assert [name for name in ("tier2", "tier4a", "tier4b") if not body[name]["passed"]] == [failing]
+
+
+def test_the_app_names_the_results_files_it_is_missing(records, tmp_path):
+    write_results({"neurons.json": records, "issues.json": {}}, tmp_path)
+    with pytest.raises(RuntimeError, match="tier2.json, tier4.json"):
+        create_app(tmp_path, FIXTURES / "standardized")

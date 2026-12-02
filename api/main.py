@@ -3,7 +3,7 @@
 import json
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
@@ -11,6 +11,8 @@ from pydantic import BaseModel
 from dendrometer.schema import Morphology
 from dendrometer.sholl import sholl_profile
 from dendrometer.swc import load_swc, neuron_id_of
+
+RESULT_FILES = ("neurons.json", "issues.json", "tier2.json", "tier4.json")
 
 
 class Neuron(BaseModel):
@@ -36,6 +38,13 @@ class Issue(BaseModel):
 
 class NeuronDetail(Neuron):
     issues: list[Issue]
+
+
+class Validation(BaseModel):
+    passed: bool                  # True only when all three reports below passed
+    tier2: dict[str, Any]         # metrics against NeuroMorpho's measurements, with the lab's table reported
+    tier4a: dict[str, Any]        # the statistics code against the paper's published values
+    tier4b: dict[str, Any]        # the D1 vs. D2 analysis on our metrics against the same analysis on the lab's
 
 
 class NeuronPage(BaseModel):
@@ -66,12 +75,19 @@ def create_app(results_dir: Path | None = None, swc_dir: Path | None = None) -> 
     """Build the app. The folders default to DENDROMETER_RESULTS and DENDROMETER_SWC, then to the repo's own."""
     results_dir = Path(results_dir or os.environ.get("DENDROMETER_RESULTS", "results"))
     swc_dir = Path(swc_dir or os.environ.get("DENDROMETER_SWC", "data/snapshot/swc"))
-    if not (results_dir / "neurons.json").exists():
-        raise RuntimeError(f"no results in {results_dir}; run `uv run dendrometer run` first")
+    missing = [name for name in RESULT_FILES if not (results_dir / name).exists()]
+    if missing:
+        raise RuntimeError(f"{results_dir} is missing {', '.join(missing)}; run `uv run dendrometer run` first")
+
+    def read(name: str) -> Any:
+        return json.loads((results_dir / name).read_text(encoding="utf-8"))
 
     # Read once at startup. Every request is then a lookup in memory.
-    neurons = json.loads((results_dir / "neurons.json").read_text(encoding="utf-8"))
-    issues = json.loads((results_dir / "issues.json").read_text(encoding="utf-8"))
+    neurons = read("neurons.json")
+    issues = read("issues.json")
+    tier2 = read("tier2.json")
+    tier4 = read("tier4.json")
+
     by_id = {record["neuron_id"]: record for record in neurons}
 
     # Every SWC file by neuron id. Requests look files up here and never build a path from their input.
@@ -137,6 +153,16 @@ def create_app(results_dir: Path | None = None, swc_dir: Path | None = None) -> 
             "step_um": profile.step_um,
             "radii": profile.radii.tolist(),
             "crossings": profile.crossings.tolist(),
+        }
+
+    @app.get("/validation", response_model=Validation)
+    def validation():
+        tier4a, tier4b = tier4["tier4a"], tier4["tier4b"]
+        return {
+            "passed": tier2["passed"] and tier4a["passed"] and tier4b["passed"],
+            "tier2": tier2,
+            "tier4a": tier4a,
+            "tier4b": tier4b,
         }
 
     return app
