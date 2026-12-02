@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Neuron } from './api.ts'
 import NeuronBrowser from './NeuronBrowser.tsx'
 import MorphologyView from './MorphologyView.tsx'
+import MetricsPanel from "./MetricsPanel.tsx";
 
 function App() {
   // The selected neuron lives here, in the parent, because both halves of the page need it.
@@ -20,7 +21,8 @@ function App() {
                 {selected.type ?? 'No type'} · {selected.subregion ?? 'No subregion'} ·{' '}
                 {selected.in_cohort ? 'in the cohort' : 'outside the cohort'}
               </p>
-              <MorphologyView neuronId={selected.neuron_id} />
+              <MetricsPanel neuron={selected} />
+              <MorphologyView neuron={selected} />
             </>
           ) : (
             <p>Pick a neuron from the list.</p>

@@ -43,6 +43,14 @@ export interface Morphology {
   branch_order: number[]  // 0 on a stem, one more past each bifurcation; 0 for soma points
 }
 
+/** Dendrite crossings of concentric spheres around the soma root: crossings[i] belongs to radii[i]. */
+export interface ShollProfile {
+  neuron_id: string
+  step_um: number
+  radii: number[] // µm: step, 2·step, …
+  crossings: number[]
+}
+
 export interface NeuronFilters {
   type?: NeuronType
   subregion?: string
@@ -77,4 +85,8 @@ export function fetchNeurons(filters: NeuronFilters = {}): Promise<NeuronPage> {
 
 export function fetchMorphology(neuronId: string): Promise<Morphology> {
   return getJson<Morphology>(`/neurons/${encodeURIComponent(neuronId)}/morphology`)
+}
+
+export function fetchSholl(neuronId: string, stepUm: number): Promise<ShollProfile> {
+  return getJson<ShollProfile>(`/neurons/${encodeURIComponent(neuronId)}/sholl?step=${stepUm}`)
 }

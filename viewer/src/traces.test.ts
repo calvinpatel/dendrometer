@@ -117,7 +117,12 @@ describe('colors and layout', () => {
   })
 
   it('keeps one micrometer the same length on every axis', () => {
-    expect(sceneLayout(false).scene.aspectmode).toBe('data')
-    expect(sceneLayout(true).scene.aspectmode).toBe('data')
+    expect(sceneLayout(false, 'n1').scene.aspectmode).toBe('data')
+    expect(sceneLayout(true, 'n1').scene.aspectmode).toBe('data')
+  })
+
+  it('ties the camera to the neuron, so the same neuron keeps its view', () => {
+    expect(sceneLayout(true, 'n1').uirevision).toBe('n1')
+    expect(sceneLayout(true, 'n2').uirevision).toBe('n2')
   })
 })

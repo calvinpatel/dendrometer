@@ -13,7 +13,12 @@ body {
 main {
   max-width: 90rem;
   margin: 0 auto;
-  padding: 1.5rem;
+  padding: 1rem 1.5rem;
+}
+
+h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.75rem;
 }
 
 /* The browser on the left, the selected neuron on the right. */
@@ -85,14 +90,44 @@ button.link {
 
 .detail {
   position: sticky;
-  top: 1.5rem;
+  top: 1rem;
 }
 
 .detail h2 {
-  margin-top: 0;
+  margin: 0;
+  font-size: 1.25rem;
   overflow-wrap: anywhere;
 }
 
+.detail p {
+  margin: 0.25rem 0;
+}
+
 .morphology {
-  height: 36rem;
+  height: clamp(20rem, calc(100vh - 19rem), 44rem); /* what is left of the window under the metrics */
+}
+
+/* The eight metrics in two rows of four: a small label over each value, each column as wide as its text. */
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  gap: 0.5rem 2rem;
+  margin: 0.75rem 0;
+  white-space: nowrap;
+}
+
+.metrics dt {
+  font-size: 0.75rem;
+  opacity: 0.7;
+}
+
+.metrics dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.toggle {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
 }

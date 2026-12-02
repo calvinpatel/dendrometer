@@ -29,6 +29,9 @@ export interface Trace {
   line?: { color: string; width: number }
   marker?: { color: string; size: number }
   hovertemplate: string
+  opacity?: number
+  legendgroup?: string // traces in one group share a legend entry
+  showlegend?: boolean
 }
 
 export function orderLabel(order: number): string {
@@ -78,8 +81,13 @@ export function morphologyTraces(m: Morphology, colors: string[]): Trace[] {
   return [soma, ...lines.filter(Boolean)]
 }
 
-/** The plot's frame: equal scale on all three axes, and inks that suit the page's background. */
-export function sceneLayout(dark: boolean) {
+/**
+ * The plot's frame: equal scale on all three axes, and inks that suit the page's background.
+ *
+ * While `revision` stays the same, Plotly keeps the camera where the user left it. Passing the
+ * neuron's id means a redraw of the same neuron keeps the view and a new neuron resets it.
+ */
+export function sceneLayout(dark: boolean, revision: string) {
   const ink = dark ? '#c3c2b7' : '#52514e'
   const grid = dark ? '#3a3a38' : '#dddcd5'
   const axis = (title: string) => ({
@@ -94,6 +102,7 @@ export function sceneLayout(dark: boolean) {
     font: { color: ink },
     margin: { l: 0, r: 0, t: 32, b: 0 }, // the top strip keeps Plotly's toolbar off the legend
     showlegend: true,
+    uirevision: revision,
     // 'data' gives one micrometer the same length on every axis, so the neuron keeps its true shape.
     scene: { aspectmode: 'data', xaxis: axis('x (µm)'), yaxis: axis('y (µm)'), zaxis: axis('z (µm)') },
   }
