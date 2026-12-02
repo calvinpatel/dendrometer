@@ -4,9 +4,11 @@ from pathlib import Path
 import pandas as pd
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from fastapi.testclient import TestClient
 
-from api.main import create_app
+from api.main import MAX_UPLOAD_BYTES, create_app
 from dendrometer.cli import write_results
 from dendrometer.metrics import compute_all
 from dendrometer.sholl import sholl_profile
@@ -236,3 +238,87 @@ def test_the_app_names_the_results_files_it_is_missing(records, tmp_path):
     write_results({"neurons.json": records, "issues.json": {}}, tmp_path)
     with pytest.raises(RuntimeError, match="tier2.json, tier4.json"):
         create_app(tmp_path, FIXTURES / "standardized")
+
+
+def upload(client, content: bytes | str, name: str = "mine.swc"):
+    return client.post("/analyze", files={"file": (name, content)})
+
+
+def test_an_uploaded_file_is_measured_like_a_snapshot_file(client, records):
+    record = records[1]
+    response = upload(client, swc_path(record["neuron_id"]).read_bytes(), name=f"{record['neuron_id']}.CNG.swc")
+    assert response.status_code == 200
+    # The same metrics the snapshot run gave this file, without the lab's labels.
+    assert response.json() == record | {"type": None, "subregion": None, "in_cohort": False, "issues": []}
+
+
+def test_an_upload_is_named_after_its_file(client):
+    y_shaped = "1 1 0 0 0 1 -1\n2 3 10 0 0 1 1\n3 3 20 5 0 1 2\n4 3 20 -5 0 1 2\n"
+    body = upload(client, y_shaped, name="my neuron.swc").json()
+    assert body["neuron_id"] == "my neuron"
+    assert (body["n_stems"], body["n_bifurcations"], body["n_tips"], body["n_branches"]) == (1, 1, 2, 3)
+    assert body["total_length"] == pytest.approx(10 + 2 * 125 ** 0.5)
+
+
+def test_warnings_come_back_with_the_metrics(client):
+    zero_radius = "1 1 0 0 0 1 -1\n2 3 10 0 0 0 1\n"
+    response = upload(client, zero_radius)
+    assert response.status_code == 200
+    assert [issue["code"] for issue in response.json()["issues"]] == ["NONPOSITIVE_RADIUS"]
+
+
+@pytest.mark.parametrize("content, code", [
+    ("", "NO_ROOT"),
+    ("this is not an SWC file", "UNPARSEABLE_ROW"),
+    ("1 1 0 0 0 1 -1\n", "NO_DENDRITE"),
+    ("1 1 0 0 0 1 -1\n2 3 10 0 0 1 7\n", "MISSING_PARENT"),
+])
+def test_an_unusable_file_is_422_with_the_reasons(client, content, code):
+    response = upload(client, content)
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["message"] == "the file can't be measured"
+    assert code in [issue["code"] for issue in detail["issues"]]
+
+
+def test_a_file_that_is_not_text_is_422(client):
+    response = upload(client, bytes([0xFF, 0xFE, 0x00, 0x80]))
+    assert response.status_code == 422
+    assert response.json()["detail"]["message"] == "the file is not text"
+
+
+def test_a_file_over_the_size_limit_is_413(client):
+    at_the_limit = "1 1 0 0 0 1 -1\n2 3 10 0 0 1 1\n".ljust(MAX_UPLOAD_BYTES, "\n")
+    assert upload(client, at_the_limit).status_code == 200
+    assert upload(client, at_the_limit + "\n").status_code == 413
+
+
+def test_a_request_without_a_file_is_422(client):
+    assert client.post("/analyze").status_code == 422
+
+
+def test_uploads_are_not_added_to_the_neurons(client):
+    upload(client, "1 1 0 0 0 1 -1\n2 3 10 0 0 1 1\n", name="extra.swc")
+    assert client.get("/health").json()["neurons"] == 20
+    assert client.get("/neurons/extra").status_code == 404
+
+
+swc_rows = st.lists(
+    st.tuples(
+        st.integers(-2, 12), st.sampled_from([0, 1, 2, 3, 7]),
+        st.integers(-50, 50), st.integers(-50, 50), st.integers(-50, 50),
+        st.sampled_from([0, 1, 2]), st.integers(-2, 12),
+    ),
+    max_size=12,
+)
+swc_like_text = swc_rows.map(lambda rows: "\n".join(" ".join(map(str, row)) for row in rows))
+
+
+@settings(deadline=None)
+@given(st.one_of(st.text(max_size=200), swc_like_text))
+def test_no_upload_can_crash_the_server(client, text):
+    # Whatever arrives, the answer is metrics or a refusal with reasons. Never a 500.
+    response = upload(client, text)
+    assert response.status_code in (200, 422)
+    if response.status_code == 422:
+        assert response.json()["detail"]["issues"]

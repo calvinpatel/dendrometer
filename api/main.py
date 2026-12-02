@@ -4,15 +4,18 @@ import json
 import os
 from pathlib import Path
 from typing import Any, Literal
+from dataclasses import asdict
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
 from dendrometer.schema import Morphology
 from dendrometer.sholl import sholl_profile
-from dendrometer.swc import load_swc, neuron_id_of
+from dendrometer.swc import load_swc, neuron_id_of, parse_swc
+from dendrometer.metrics import compute_metrics
 
 RESULT_FILES = ("neurons.json", "issues.json", "tier2.json", "tier4.json")
+MAX_UPLOAD_BYTES = 2_000_000  # about twenty times the largest file in the fixture set
 
 
 class Neuron(BaseModel):
@@ -163,6 +166,33 @@ def create_app(results_dir: Path | None = None, swc_dir: Path | None = None) -> 
             "tier2": tier2,
             "tier4a": tier4a,
             "tier4b": tier4b,
+        }
+
+    @app.post("/analyze", response_model=NeuronDetail)
+    def analyze(file: UploadFile):
+        """Measure an uploaded SWC file. Nothing is stored."""
+        # 1. Read at most one byte past the limit, so an oversized upload is never held in full.
+        data = file.file.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail=f"the file is larger than {MAX_UPLOAD_BYTES} bytes")
+
+        # 2. SWC is plain text.
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise HTTPException(status_code=422, detail={"message": "the file is not text", "issues": []}) from None
+
+        # 3. The same loader the snapshot goes through. A fatal issue means there is nothing to measure.
+        neuron_id = neuron_id_of(Path(file.filename or "upload.swc"))
+        morphology, found = parse_swc(text, neuron_id)
+        found = [{"code": issue.code, "detail": issue.detail} for issue in found]
+        if morphology is None:
+            raise HTTPException(status_code=422, detail={"message": "the file can't be measured", "issues": found})
+
+        return {
+            "neuron_id": neuron_id, "type": None, "subregion": None, "community": None, "in_cohort": False,
+            **asdict(compute_metrics(morphology)),
+            "issues": found,
         }
 
     return app
