@@ -2,7 +2,7 @@
 FROM python:3.14-slim
 
 # 1. uv, copied from its official image. Match the version to `uv --version` on your machine.
-COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uv /bin/uv
 
 # 2. Compile Python files at build time, copy files instead of linking them, skip the dev group.
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_NO_DEV=1
