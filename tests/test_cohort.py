@@ -1,5 +1,3 @@
-import pandas as pd
-
 from dendrometer.reference import CP_SUBREGIONS, cohort, load_lab_table
 
 
@@ -32,9 +30,7 @@ def test_exact_standardized_z(reference_dir):
     assert (c["standardized_z"] == 0.3).sum() == 4
 
 
-def test_file_path_equal_neuron_id(reference_dir):
+def test_file_path_equal_neuron_id(reference_dir, fetch_list):
     c = cohort(load_lab_table(reference_dir))
-    fetch_list = pd.read_csv(reference_dir / "fetch_list.csv")
     expected = set(fetch_list.loc[fetch_list["in_cohort"], "neuron_id"])
     assert set(c["file_path"]) == expected
-
