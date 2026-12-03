@@ -47,7 +47,8 @@ nav {
   gap: 0.5rem;
 }
 
-nav button {
+nav button,
+.detail-head button {
   padding: 0.25rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: 0.375rem;
@@ -57,7 +58,8 @@ nav button {
   cursor: pointer;
 }
 
-nav button[aria-pressed='true'] {
+nav button[aria-pressed='true'],
+.detail-head button[aria-pressed='true'] {
   background: var(--tint);
   font-weight: 600;
 }
@@ -213,4 +215,34 @@ button.link {
 .tiers {
   padding: 0;
   list-style: none;
+}
+
+/* The neuron's name with the Expand button at the far end of the same line. */
+.detail-head {
+  display: flex;
+  gap: 1rem;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.detail-head button {
+  white-space: nowrap;
+}
+
+/* Expanded: the list is hidden but still on the page, so it keeps its place; the plot takes the room. */
+.layout.expanded {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.layout.expanded .browser {
+  display: none;
+}
+
+.layout.expanded .metrics {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.layout.expanded .morphology {
+  height: max(20rem, calc(100vh - 15rem));
 }

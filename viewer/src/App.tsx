@@ -11,6 +11,7 @@ function App() {
   // The selected neuron lives here, in the parent, because both halves of the page need it.
   const [selected, setSelected] = useState<Neuron | null>(null)
   const [view, setView] = useState<View>('neurons')
+  const [expanded, setExpanded] = useState(false)
 
   return (
     <main>
@@ -27,12 +28,18 @@ function App() {
       </header>
 
       {/* Hidden, not removed: the list keeps its page and filters, and the plot keeps its camera. */}
-      <div className="layout" hidden={view !== 'neurons'}>
+      <div className={expanded ? 'layout expanded' : 'layout'} hidden={view !== 'neurons'}>
         <NeuronBrowser selectedId={selected?.neuron_id ?? null} onSelect={setSelected} />
         <section className="detail">
           {selected ? (
             <>
-              <h2>{selected.neuron_id}</h2>
+              <div className="detail-head">
+                <h2>{selected.neuron_id}</h2>
+                {/* aria-pressed tells a screen reader this button is a switch and which way it is set. */}
+                <button type="button" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>
+                  {expanded ? 'Show list' : 'Expand'}
+                </button>
+              </div>
               <p>
                 {selected.type ?? 'No type'} · {selected.subregion ?? 'No subregion'} ·{' '}
                 {selected.in_cohort ? 'in the cohort' : 'outside the cohort'}
