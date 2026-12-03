@@ -334,3 +334,74 @@ def test_no_upload_can_crash_the_server(client, text):
     assert response.status_code in (200, 422)
     if response.status_code == 422:
         assert response.json()["detail"]["issues"]
+
+
+@pytest.fixture()
+def built_viewer(tmp_path) -> Path:
+    """A stand-in for viewer/dist: a page, and a script in assets/ the way Vite lays them out."""
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>Dendrometer</title><div id='root'></div>")
+    (dist / "assets" / "index-abc123.js").write_text("console.log('viewer')")
+    (tmp_path / "secret.txt").write_text("not part of the viewer")
+    return dist
+
+
+@pytest.fixture()
+def viewer_client(records, tier2, tmp_path, built_viewer) -> TestClient:
+    write_results(results(records, tier2), tmp_path / "results")
+    return TestClient(create_app(tmp_path / "results", FIXTURES / "standardized", built_viewer))
+
+
+def test_the_built_viewer_is_served_at_the_root(viewer_client):
+    page = viewer_client.get("/")
+    assert page.status_code == 200
+    assert page.headers["content-type"].startswith("text/html")
+    assert "<title>Dendrometer</title>" in page.text
+
+    script = viewer_client.get("/assets/index-abc123.js")
+    assert script.status_code == 200
+    assert "javascript" in script.headers["content-type"]
+
+
+def test_api_routes_are_matched_before_the_viewer(viewer_client, records):
+    assert viewer_client.get("/health").json() == {"status": "ok", "neurons": 20}
+    assert viewer_client.get("/neurons", params={"limit": 1}).json()["neurons"] == records[:1]
+    assert viewer_client.get(f"/neurons/{records[0]['neuron_id']}/morphology").status_code == 200
+    assert viewer_client.get("/validation").json()["passed"] is True
+    # An unknown neuron is still the API's own 404, with its message, not a missing file.
+    assert "not-a-neuron" in viewer_client.get("/neurons/not-a-neuron").json()["detail"]
+
+
+def test_a_file_the_viewer_does_not_have_is_404(viewer_client):
+    assert viewer_client.get("/assets/missing.js").status_code == 404
+    assert viewer_client.get("/no-such-page").status_code == 404
+
+
+@pytest.mark.parametrize("path", ["/../secret.txt", "/%2e%2e/secret.txt", "/assets/../../secret.txt"])
+def test_files_outside_the_viewer_folder_are_not_served(viewer_client, path):
+    response = viewer_client.get(path)
+    assert response.status_code == 404
+    assert "not part of the viewer" not in response.text
+
+
+def test_without_a_viewer_the_api_runs_alone(records, tier2, tmp_path, monkeypatch):
+    monkeypatch.delenv("DENDROMETER_VIEWER", raising=False)
+    write_results(results(records, tier2), tmp_path)
+    api_only = TestClient(create_app(tmp_path, FIXTURES / "standardized"))
+    assert api_only.get("/health").status_code == 200
+    assert api_only.get("/").status_code == 404
+
+
+def test_the_viewer_folder_can_come_from_the_environment(records, tier2, tmp_path, built_viewer, monkeypatch):
+    monkeypatch.setenv("DENDROMETER_VIEWER", str(built_viewer))
+    write_results(results(records, tier2), tmp_path / "results")
+    from_env = TestClient(create_app(tmp_path / "results", FIXTURES / "standardized"))
+    assert "<title>Dendrometer</title>" in from_env.get("/").text
+
+
+def test_the_app_will_not_start_with_an_unbuilt_viewer(records, tier2, tmp_path):
+    write_results(results(records, tier2), tmp_path / "results")
+    (tmp_path / "dist").mkdir()
+    with pytest.raises(RuntimeError, match="npm run build"):
+        create_app(tmp_path / "results", FIXTURES / "standardized", tmp_path / "dist")

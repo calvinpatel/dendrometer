@@ -8,3 +8,5 @@ data/snapshot/measurements
 data/fixtures
 tests
 docs
+viewer/node_modules
+viewer/dist

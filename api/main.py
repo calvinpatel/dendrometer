@@ -7,6 +7,7 @@ from typing import Any, Literal
 from dataclasses import asdict
 
 from fastapi import FastAPI, HTTPException, Query, UploadFile
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from dendrometer.schema import Morphology
@@ -75,13 +76,23 @@ class ShollResponse(BaseModel):
     crossings: list[int]               # dendrite segments crossing the sphere of each radius
 
 
-def create_app(results_dir: Path | None = None, swc_dir: Path | None = None) -> FastAPI:
-    """Build the app. The folders default to DENDROMETER_RESULTS and DENDROMETER_SWC, then to the repo's own."""
+def create_app(
+    results_dir: Path | None = None, swc_dir: Path | None = None, viewer_dir: Path | None = None,
+) -> FastAPI:
+    """Build the app.
+
+    The data folders default to DENDROMETER_RESULTS and DENDROMETER_SWC, then to the repo's own.
+    The built viewer is served only when viewer_dir or DENDROMETER_VIEWER names it, as the image does.
+    """
     results_dir = Path(results_dir or os.environ.get("DENDROMETER_RESULTS", "results"))
     swc_dir = Path(swc_dir or os.environ.get("DENDROMETER_SWC", "data/snapshot/swc"))
     missing = [name for name in RESULT_FILES if not (results_dir / name).exists()]
     if missing:
         raise RuntimeError(f"{results_dir} is missing {', '.join(missing)}; run `uv run dendrometer run` first")
+
+    viewer_dir = viewer_dir or os.environ.get("DENDROMETER_VIEWER") or None
+    if viewer_dir is not None and not (Path(viewer_dir) / "index.html").exists():
+        raise RuntimeError(f"{viewer_dir} has no index.html; run `npm run build` in viewer/ first")
 
     def read(name: str) -> Any:
         return json.loads((results_dir / name).read_text(encoding="utf-8"))
@@ -196,5 +207,9 @@ def create_app(results_dir: Path | None = None, swc_dir: Path | None = None) -> 
             **asdict(compute_metrics(morphology)),
             "issues": found,
         }
+
+    # Mounted last: every route above is matched first, and the viewer's files answer whatever is left.
+    if viewer_dir is not None:
+        app.mount("/", StaticFiles(directory=viewer_dir, html=True), name="viewer")
 
     return app

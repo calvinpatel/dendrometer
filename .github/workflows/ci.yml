@@ -39,6 +39,9 @@ jobs:
       - name: Check the image can import the app
         run: docker run --rm dendrometer python -c "import api.main"
 
+      - name: Check the image holds the built viewer
+        run: docker run --rm dendrometer test -f viewer/dist/index.html
+
   viewer:
     runs-on: ubuntu-latest
     defaults:
