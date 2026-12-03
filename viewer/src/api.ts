@@ -51,6 +51,29 @@ export interface ShollProfile {
   crossings: number[]
 }
 
+/** One side of a D1 vs. D2 comparison: the analysis run on the lab's values, or on Dendrometer's. */
+export interface ComparisonSide {
+  percent_change: number // (mean D2 − mean D1) / mean D1 × 100
+  p_adjusted: number // Bonferroni-adjusted over 31 features
+  significant: boolean // p_adjusted < 0.05
+}
+
+export interface MetricComparison {
+  metric: string
+  lab: ComparisonSide
+  ours: ComparisonSide
+  same_direction: boolean
+  same_significance: boolean
+}
+
+/** The parts of GET /validation the viewer reads. The reports hold more than is typed here. */
+export interface Validation {
+  passed: boolean
+  tier2: { passed: boolean; neurons: number }
+  tier4a: { passed: boolean; values: number }
+  tier4b: { passed: boolean; neurons: number; overall: MetricComparison[] }
+}
+
 export interface NeuronFilters {
   type?: NeuronType
   subregion?: string
@@ -89,4 +112,8 @@ export function fetchMorphology(neuronId: string): Promise<Morphology> {
 
 export function fetchSholl(neuronId: string, stepUm: number): Promise<ShollProfile> {
   return getJson<ShollProfile>(`/neurons/${encodeURIComponent(neuronId)}/sholl?step=${stepUm}`)
+}
+
+export function fetchValidation(): Promise<Validation> {
+  return getJson<Validation>('/validation')
 }

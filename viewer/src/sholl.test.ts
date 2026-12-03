@@ -74,6 +74,11 @@ describe('shollTraces', () => {
     expect(hovers[2]).toContain('75 µm sphere: 2 crossings')
   })
 
+  it('says "1 crossing", not "1 crossings"', () => {
+    const [only] = shollTraces({ ...PROFILE, radii: [150], crossings: [1] }, [0, 0, 0])
+    expect(only.hovertemplate).toContain('150 µm sphere: 1 crossing<')
+  })
+
   it('gives the whole set one legend entry that names the spacing', () => {
     const traces = shollTraces(PROFILE, [0, 0, 0])
     expect(traces.map((trace) => trace.showlegend)).toEqual([true, false, false])

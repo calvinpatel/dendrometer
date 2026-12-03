@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchHealth, fetchNeurons, neuronsUrl, fetchMorphology, fetchSholl } from './api.ts'
+import { fetchHealth, fetchNeurons, neuronsUrl, fetchMorphology, fetchSholl, fetchValidation } from './api.ts'
 
 /** Replace the browser's `fetch` with one that always gives this answer, and return it so calls can be inspected. */
 function stubFetch(status: number, body: unknown) {
@@ -80,5 +80,19 @@ describe('fetchSholl', () => {
     const fake = stubFetch(200, profile)
     await expect(fetchSholl('n1', 25)).resolves.toEqual(profile)
     expect(fake).toHaveBeenCalledExactlyOnceWith('/neurons/n1/sholl?step=25')
+  })
+})
+
+describe('fetchValidation', () => {
+  it('asks for the validation summary', async () => {
+    const report = {
+      passed: true,
+      tier2: { passed: true, neurons: 20 },
+      tier4a: { passed: true, values: 1395 },
+      tier4b: { passed: true, neurons: 1870, overall: [] },
+    }
+    const fake = stubFetch(200, report)
+    await expect(fetchValidation()).resolves.toEqual(report)
+    expect(fake).toHaveBeenCalledExactlyOnceWith('/validation')
   })
 })

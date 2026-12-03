@@ -38,7 +38,7 @@ export function shollTraces(profile: ShollProfile, center: [number, number, numb
       y: [],
       z: [],
       line: { color: SPHERE_COLOR, width: 1.5 },
-      hovertemplate: `${radius} µm sphere: ${profile.crossings[i]} crossings<extra></extra>`,
+      hovertemplate: `${radius} µm sphere: ${profile.crossings[i]} ${profile.crossings[i] === 1 ? 'crossing' : 'crossings'}<extra></extra>`,
     }
     PLANES.forEach(([a, b], plane) => {
       if (plane > 0) {

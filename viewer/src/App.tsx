@@ -1,17 +1,33 @@
 import { useState } from 'react'
 import type { Neuron } from './api.ts'
-import NeuronBrowser from './NeuronBrowser.tsx'
+import MetricsPanel from './MetricsPanel.tsx'
 import MorphologyView from './MorphologyView.tsx'
-import MetricsPanel from "./MetricsPanel.tsx";
+import NeuronBrowser from './NeuronBrowser.tsx'
+import Summary from './Summary.tsx'
+
+type View = 'neurons' | 'summary'
 
 function App() {
   // The selected neuron lives here, in the parent, because both halves of the page need it.
   const [selected, setSelected] = useState<Neuron | null>(null)
+  const [view, setView] = useState<View>('neurons')
 
   return (
     <main>
-      <h1>Dendrometer</h1>
-      <div className="layout">
+      <header>
+        <h1>Dendrometer</h1>
+        <nav>
+          <button type="button" aria-pressed={view === 'neurons'} onClick={() => setView('neurons')}>
+            Neurons
+          </button>
+          <button type="button" aria-pressed={view === 'summary'} onClick={() => setView('summary')}>
+            D1 vs. D2
+          </button>
+        </nav>
+      </header>
+
+      {/* Hidden, not removed: the list keeps its page and filters, and the plot keeps its camera. */}
+      <div className="layout" hidden={view !== 'neurons'}>
         <NeuronBrowser selectedId={selected?.neuron_id ?? null} onSelect={setSelected} />
         <section className="detail">
           {selected ? (
@@ -29,6 +45,8 @@ function App() {
           )}
         </section>
       </div>
+
+      {view === 'summary' && <Summary />}
     </main>
   )
 }
