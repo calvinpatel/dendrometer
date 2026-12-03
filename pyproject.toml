@@ -1,8 +1,9 @@
 [project]
 name = "dendrometer"
 version = "0.1.0"
-description = "Add your description here"
+description = "Measure neuron morphology from SWC reconstructions, validated against published reference values"
 readme = "README.md"
+license = "MIT"
 authors = [
     { name = "calvinpatel", email = "calvin@calvinpatel.dev" }
 ]
