@@ -2,7 +2,11 @@
 
 Dendrometer measures the shape of neurons from SWC reconstructions. It computes eight morphology metrics and a Sholl profile for each neuron, checks them against published reference values, and reproduces the comparison of D1 and D2 medium spiny neurons from Park et al., *Nature Neuroscience* (2025). The results are served by an HTTP API and shown in an interactive 3D viewer.
 
+As an undergraduate I traced striatal neurons by hand in neuTube on the Yang Lab's Neuronal Reconstruction Team at UCLA, the team behind this dataset. Dendrometer picks up where that work ended: it measures the finished reconstructions and checks its numbers against the published ones.
+
 **Live viewer:** https://dendrometer.calvinpatel.dev
+
+![The Dendrometer viewer: the neuron list filtered to CPr, one D2 neuron's metrics, and its 3D reconstruction colored by branch order with Sholl spheres](docs/viewer.png)
 
 ## What's in it
 
