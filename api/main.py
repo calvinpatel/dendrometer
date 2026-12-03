@@ -7,6 +7,7 @@ from typing import Any, Literal
 from dataclasses import asdict
 
 from fastapi import FastAPI, HTTPException, Query, UploadFile
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -109,6 +110,8 @@ def create_app(
     swc_files = {neuron_id_of(path): path for path in swc_dir.glob("*.swc")}
 
     app = FastAPI(title="Dendrometer", description="Neuron morphology metrics from SWC reconstructions.")
+    # Compress any answer over 1 kB for browsers that accept it. The viewer's script shrinks to about a third.
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
     @app.get("/health")

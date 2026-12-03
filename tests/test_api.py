@@ -405,3 +405,25 @@ def test_the_app_will_not_start_with_an_unbuilt_viewer(records, tier2, tmp_path)
     (tmp_path / "dist").mkdir()
     with pytest.raises(RuntimeError, match="npm run build"):
         create_app(tmp_path / "results", FIXTURES / "standardized", tmp_path / "dist")
+
+
+def test_large_answers_are_compressed(client, viewer_client, built_viewer):
+    # The test client asks for gzip, as browsers do, and unpacks the answer itself.
+    neurons = client.get("/neurons")
+    assert neurons.headers["content-encoding"] == "gzip"
+    assert neurons.json()["total"] == 20  # and it still reads back correctly
+
+    (built_viewer / "assets" / "big.js").write_text("console.log('viewer');\n" * 500)
+    script = viewer_client.get("/assets/big.js")
+    assert script.headers["content-encoding"] == "gzip"
+    assert script.text.count("console.log") == 500
+
+
+def test_small_answers_are_left_alone(client):
+    assert "content-encoding" not in client.get("/health").headers
+
+
+def test_a_client_that_does_not_accept_gzip_gets_plain_text(client):
+    plain = client.get("/neurons", headers={"Accept-Encoding": "identity"})
+    assert "content-encoding" not in plain.headers
+    assert plain.json()["total"] == 20
