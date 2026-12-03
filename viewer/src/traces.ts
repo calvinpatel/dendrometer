@@ -81,13 +81,26 @@ export function morphologyTraces(m: Morphology, colors: string[]): Trace[] {
   return [soma, ...lines.filter(Boolean)]
 }
 
+/** Where the user is looking from. Plotly makes these; the viewer only stores one and hands it back. */
+export type Camera = object
+
+/** The plot's frame, as given to Plotly. */
+export interface SceneLayout {
+  paper_bgcolor: string
+  font: { color: string }
+  margin: { l: number; r: number; t: number; b: number }
+  showlegend: boolean
+  uirevision: string
+  scene: { aspectmode: 'data'; camera?: Camera; xaxis: object; yaxis: object; zaxis: object }
+}
+
 /**
  * The plot's frame: equal scale on all three axes, and inks that suit the page's background.
  *
- * While `revision` stays the same, Plotly keeps the camera where the user left it. Passing the
- * neuron's id means a redraw of the same neuron keeps the view and a new neuron resets it.
+ * `neuronId` goes in as `uirevision`: while it stays the same, Plotly keeps legend clicks and the
+ * like. `camera` is the view to draw from; leave it out for Plotly's default view.
  */
-export function sceneLayout(dark: boolean, revision: string) {
+export function sceneLayout(dark: boolean, neuronId: string, camera?: Camera): SceneLayout {
   const ink = dark ? '#c3c2b7' : '#52514e'
   const grid = dark ? '#3a3a38' : '#dddcd5'
   const axis = (title: string) => ({
@@ -102,8 +115,22 @@ export function sceneLayout(dark: boolean, revision: string) {
     font: { color: ink },
     margin: { l: 0, r: 0, t: 32, b: 0 }, // the top strip keeps Plotly's toolbar off the legend
     showlegend: true,
-    uirevision: revision,
+    uirevision: neuronId,
     // 'data' gives one micrometer the same length on every axis, so the neuron keeps its true shape.
-    scene: { aspectmode: 'data', xaxis: axis('x (µm)'), yaxis: axis('y (µm)'), zaxis: axis('z (µm)') },
+    scene: { aspectmode: 'data', ...(camera ? { camera } : {}), xaxis: axis('x (µm)'), yaxis: axis('y (µm)'), zaxis: axis('z (µm)') },
   }
+}
+
+/** The camera to redraw with: the one left on the last layout if it showed this same neuron, otherwise none. */
+export function cameraFor(last: SceneLayout | null, neuronId: string): Camera | undefined {
+  return last?.uirevision === neuronId ? last.scene.camera : undefined
+}
+
+/**
+ * Keep the camera from one of Plotly's view-change events on the layout Plotly is holding.
+ * Events about anything else (a resize, a legend click) carry no camera and change nothing.
+ */
+export function rememberCamera(layout: SceneLayout, change: Record<string, unknown>): void {
+  const camera = change['scene.camera']
+  if (camera && typeof camera === 'object') layout.scene.camera = camera
 }

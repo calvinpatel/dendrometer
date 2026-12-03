@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Morphology } from './api.ts'
-import { ORDER_CAP, ORDER_COLORS, morphologyTraces, orderLabel, sceneLayout } from './traces.ts'
+import { ORDER_CAP, ORDER_COLORS, morphologyTraces, orderLabel, sceneLayout, cameraFor, rememberCamera } from './traces.ts'
 
 // The asymmetric tree from tests/test_metrics.py: two stems, one of which bifurcates twice.
 // Its branch orders are the ones the Python tests pin: [0, 0, 0, 1, 1, 2, 2, 0].
@@ -124,5 +124,40 @@ describe('colors and layout', () => {
   it('ties the camera to the neuron, so the same neuron keeps its view', () => {
     expect(sceneLayout(true, 'n1').uirevision).toBe('n1')
     expect(sceneLayout(true, 'n2').uirevision).toBe('n2')
+  })
+})
+
+describe('the camera', () => {
+  const ROTATED = { eye: { x: 1.4, y: 0.1, z: 1.6 } }
+
+  it('is left to Plotly when none is given', () => {
+    expect('camera' in sceneLayout(true, 'n1').scene).toBe(false)
+  })
+
+  it('goes into the layout when one is given', () => {
+    expect(sceneLayout(true, 'n1', ROTATED).scene.camera).toBe(ROTATED)
+  })
+
+  it('is remembered from a view-change event', () => {
+    const layout = sceneLayout(true, 'n1')
+    rememberCamera(layout, { 'scene.camera': ROTATED })
+    expect(layout.scene.camera).toBe(ROTATED)
+  })
+
+  it('is not touched by events about anything else', () => {
+    const layout = sceneLayout(true, 'n1', ROTATED)
+    rememberCamera(layout, { autosize: true })
+    rememberCamera(layout, { 'scene.camera': undefined })
+    expect(layout.scene.camera).toBe(ROTATED)
+  })
+
+  it('carries over to the next draw of the same neuron', () => {
+    expect(cameraFor(sceneLayout(true, 'n1', ROTATED), 'n1')).toBe(ROTATED)
+  })
+
+  it('starts fresh for a different neuron, and on the first draw', () => {
+    expect(cameraFor(sceneLayout(true, 'n1', ROTATED), 'n2')).toBeUndefined()
+    expect(cameraFor(null, 'n1')).toBeUndefined()
+    expect(cameraFor(sceneLayout(true, 'n1'), 'n1')).toBeUndefined()
   })
 })

@@ -3,11 +3,16 @@ import Plotly from 'plotly.js-gl3d-dist-min'
 import { fetchMorphology, fetchSholl } from './api.ts'
 import type { Morphology, Neuron, ShollProfile } from './api.ts'
 import { shollStepFor, shollTraces } from './sholl.ts'
-import { ORDER_COLORS, morphologyTraces, sceneLayout } from './traces.ts'
+import { ORDER_COLORS, cameraFor, morphologyTraces, rememberCamera, sceneLayout } from './traces.ts'
+import type { SceneLayout } from './traces.ts'
 
 function MorphologyView({ neuron }: { neuron: Neuron }) {
   // A ref is a handle on a real page element. Plotly draws into it directly, outside React.
   const plot = useRef<HTMLDivElement>(null)
+  // The layout Plotly is holding, and whether we are listening for its view changes yet.
+  // Refs, not state: changing them must not redraw anything.
+  const drawn = useRef<SceneLayout | null>(null)
+  const listening = useRef(false)
   const [morphology, setMorphology] = useState<Morphology | null>(null)
   const [showSholl, setShowSholl] = useState(false)
   const [sholl, setSholl] = useState<ShollProfile | null>(null)
@@ -58,7 +63,20 @@ function MorphologyView({ neuron }: { neuron: Neuron }) {
     if (showSholl && sholl && sholl.neuron_id === morphology.neuron_id) {
       traces.push(...shollTraces(sholl, [morphology.x[0], morphology.y[0], morphology.z[0]]))
     }
-    void Plotly.react(plot.current, traces, sceneLayout(dark, morphology.neuron_id), { displaylogo: false, responsive: true })
+    // Redrawing the same neuron keeps the user's camera; a different neuron starts from the default view.
+    const layout = sceneLayout(dark, morphology.neuron_id, cameraFor(drawn.current, morphology.neuron_id))
+    drawn.current = layout
+    void Plotly.react(plot.current, traces, layout, { displaylogo: false, responsive: true }).then((element) => {
+      if (listening.current) return
+      listening.current = true
+      // Plotly reports the camera while the user drags and when they let go. Writing it onto the
+      // layout Plotly holds means a resize, which re-reads that layout, keeps the view too.
+      const remember = (change: Record<string, unknown>) => {
+        if (drawn.current) rememberCamera(drawn.current, change)
+      }
+      element.on('plotly_relayouting', remember)
+      element.on('plotly_relayout', remember)
+    })
   }, [morphology, sholl, showSholl])
 
   // 4. When this component leaves the page, let Plotly release what it attached to the element.
@@ -66,6 +84,7 @@ function MorphologyView({ neuron }: { neuron: Neuron }) {
     const element = plot.current
     return () => {
       if (element) Plotly.purge(element)
+      listening.current = false // purge removed the listeners, so the next draw must add them again
     }
   }, [])
 
