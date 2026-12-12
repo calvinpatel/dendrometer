@@ -1,4 +1,4 @@
-"""caveclient belongs to the fetch script alone (SPEC_V2 §8, D18).
+"""caveclient and cloud-volume belongs to the fetch script alone (SPEC_V2 §8, D18).
 
 These tests read files as text. They import neither caveclient nor the
 script, so they run in CI and never touch the network.
@@ -37,16 +37,16 @@ def imported_modules(path: Path) -> set[str]:
     return found
 
 
-def test_header_pins_caveclient_exactly():
+def test_header_pins_its_dependencies_exactly():
     header = script_header(SCRIPT)
-    assert header["dependencies"] == ["caveclient==8.3.0"]
+    assert header["dependencies"] == ["caveclient==8.3.0", "cloud-volume==12.16.2"]
 
 
 def test_lockfile_matches_header():
-    pinned = script_header(SCRIPT)["dependencies"][0].split("==")[1]
+    pinned = dict(dep.split("==") for dep in script_header(SCRIPT)["dependencies"])
     lock = tomllib.loads(LOCK.read_text())
     locked = {p["name"]: p["version"] for p in lock["package"]}
-    assert locked["caveclient"] == pinned
+    assert {name: locked.get(name) for name in pinned} == pinned
 
 
 def test_script_imports_nothing_from_dendrometer():
@@ -63,6 +63,7 @@ def test_only_the_fetch_script_imports_caveclient():
     assert offenders == []
 
 
-def test_project_does_not_depend_on_caveclient():
-    assert "caveclient" not in (REPO / "pyproject.toml").read_text()
-    assert "caveclient" not in (REPO / "uv.lock").read_text()
+def test_project_does_not_depend_on_the_scripts_packages():
+    for name in ("caveclient", "cloud-volume"):
+        assert name not in (REPO / "pyproject.toml").read_text()
+        assert name not in (REPO / "uv.lock").read_text()

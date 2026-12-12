@@ -6,4 +6,6 @@ The v2 spec was drafted on 2026-12-11 from three checks run on Cal's machine tha
 
 Changes since the baseline, newest first. Format: `- YYYY-MM-DD — what changed. Why.`
 
+- 2026-12-12 — §8 and D18: the fetch script also pins cloud-volume 12.16.2. caveclient's skeleton calls fail without it, and caveclient doesn't install it.
+- 2026-12-12 — §3.3 and §7: skeleton version pinned to 4 and named on every call. It is caveclient 8.3.0's built-in default, so the earlier checks already used it, and Phase 0 reproduced all twelve §7 rows with it.
 - 2026-12-11 — §3.5 settled: skeletons may be committed as fixtures and shipped in the image, with the citation and link shown wherever the data appears. MICrONS data is CC BY 4.0, and Phase 0 read the terms and the citation policy.

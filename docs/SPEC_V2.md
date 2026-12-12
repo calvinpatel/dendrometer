@@ -1,6 +1,6 @@
 # Dendrometer v2 — Spec
 
-Last changed 2026-12-11 · Changes: [`SPEC_V2_CHANGELOG.md`](./SPEC_V2_CHANGELOG.md) · Builds on [`SPEC.md`](./SPEC.md) (v1)
+Last changed 2026-12-12 · Changes: [`SPEC_V2_CHANGELOG.md`](./SPEC_V2_CHANGELOG.md) · Builds on [`SPEC.md`](./SPEC.md) (v1)
 
 ---
 
@@ -98,7 +98,7 @@ A fetch script builds the cohort table and downloads every skeleton once.
 
 The fetch script builds `cohort.csv`. The count test works the counts out again from the saved tables on its own and compares.
 
-The skeleton service has its own version number for how skeletons are built. Phase 0 pins one and records it here. The checks on 2026-12-11 used the service's default.
+The skeleton service has its own version number for how skeletons are built. v2 uses skeleton version 4, named on every call. It is the default written into caveclient 8.3.0, so the checks on 2026-12-11 used it too. Each reply states its skeleton version, and the fetch refuses a reply that states another.
 
 Downloads run four at a time. A cell that fails is recorded and the run continues. A rerun fetches only what is missing.
 
@@ -218,7 +218,7 @@ Checked by hand on 2026-12-11, with a throwaway script that measured straight fr
 
 Three more checked cells have the same root id at both versions: nuclei 581967, 582056 and 559081.
 
-These values came from the service's default skeleton version. If Phase 0 pins a different one, the throwaway is rerun and the table replaced before Phase 1.
+These values are at skeleton version 4. Phase 0 reproduced all twelve rows with that version named.
 
 **Tier 7 — Comparison.**
 
@@ -256,7 +256,7 @@ results/microns/            written by `dendrometer microns` (gitignored)
 - One result file per cell, with status `ok` or `failed`. A failed cell writes its error into its own file and the run carries on. Every run recomputes every cell from the cache. Only the fetch skips what it already has.
 - Result files are written to a temporary name and then renamed, so a crash never leaves a half-written file that looks finished.
 
-**Dependencies.** `scripts/fetch_microns.py` declares its own dependencies in an inline script header (`caveclient==8.3.0`) and runs in its own environment. Its lockfile, `scripts/fetch_microns.py.lock`, is committed. The project's `pyproject.toml` and `uv.lock` do not change. The script imports nothing from `dendrometer`, and the core, the API and the image do not need `caveclient`.
+**Dependencies.** `scripts/fetch_microns.py` declares its own dependencies in an inline script header (`caveclient==8.3.0` and `cloud-volume==12.16.2`) and runs in its own environment. caveclient needs cloud-volume to fetch a skeleton and does not install it itself. Its lockfile, `scripts/fetch_microns.py.lock`, is committed. The project's `pyproject.toml` and `uv.lock` do not change. The script imports nothing from `dendrometer`, and the core, the API and the image do not need `caveclient`.
 
 **Command line.** `uv run dendrometer microns` rebuilds everything in `results/microns/` from the cache: per-cell results, the cohort table with differences, the group summaries, and the Tier 5 to 7 report. `dendrometer run` is unchanged.
 
@@ -293,7 +293,7 @@ Numbering continues from v1.
 | D15 | Measure dendrites and axon, with the same eight metrics, through one `compartment` argument that defaults to dendrite | On the cells checked, axons changed most and dendrite length was up to 25% short at v117; a default keeps v1 untouched | Dendrite-only v2; separate axon code |
 | D16 | Differences are relative to v1926 | A v117 value can be zero (a cell with no axon yet); v1926 is the better-corrected state | Percent change from v117 |
 | D17 | Skeletons are cached once with a pinned skeleton version and checksums; the token stays on Cal's machine | Same reasons as D1; CI and the image can't hold a personal token | Live queries at run time; a token in CI |
-| D18 | `caveclient` is a dependency of the fetch script only, declared in the script itself | It needs pandas below 3 and the project needs pandas 3, and uv resolves a project's extras together with its own dependencies. It is not needed to compute or serve anything | A core that imports caveclient; an optional extra |
+| D18 | `caveclient` and `cloud-volume` are dependencies of the fetch script only, declared in the script itself | caveclient needs pandas below 3 and the project needs pandas 3, and uv resolves a project's extras together with its own dependencies. Neither package is needed to compute or serve anything | A core that imports caveclient; an optional extra |
 | D19 | The matching distance is 0.5 µm | On five changed cells, unchanged points sat at exactly the same coordinates in both versions, and 0.5 µm gave the smallest total gap between added minus removed and net change, out of 0.001, 0.5, 1, 2 and 5 µm | Exact matching, which counts points that shifted beside an edit as both added and removed; larger distances, which miss the start of a new branch |
 
 ## 10. Phases
