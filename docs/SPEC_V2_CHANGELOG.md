@@ -6,4 +6,4 @@ The v2 spec was drafted on 2026-12-11 from three checks run on Cal's machine tha
 
 Changes since the baseline, newest first. Format: `- YYYY-MM-DD — what changed. Why.`
 
-(none yet)
+- 2026-12-11 — §3.5 settled: skeletons may be committed as fixtures and shipped in the image, with the citation and link shown wherever the data appears. MICrONS data is CC BY 4.0, and Phase 0 read the terms and the citation policy.

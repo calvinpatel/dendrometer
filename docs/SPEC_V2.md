@@ -117,7 +117,9 @@ Checked on Cal's machine for the cells in §7. Phase 0 confirms it across the ca
 
 ### 3.5 Terms of use
 
-Not yet checked. Phase 0 reads MICrONS's terms and citation policy and settles two things: whether skeleton files may be committed as fixtures, and whether they may ship in the public image. Until then no MICrONS skeleton is committed, and CI runs on hand-built cells only. If shipping skeletons is not allowed, the image carries the results tables and the viewer page shows no 3D view.
+Read on 2026-12-11. MICrONS Explorer's terms release the site's material under CC BY 4.0, which allows copying and sharing it, changed or unchanged, with attribution. The terms shown when a token is issued are the same page. The citation policy asks for the MICrONS Consortium paper (*Nature*, 2025) and, on a website, a visible citation and a link to www.microns-explorer.org wherever the data is shown.
+
+So skeleton files may be committed as fixtures and may ship in the public image. The fixtures folder, the README and the Proofreading page each carry the license, the citation and the link, and say that the skeletons were converted from the service's output.
 
 ## 4. Conversion
 
