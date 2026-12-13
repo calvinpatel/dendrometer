@@ -16,10 +16,16 @@ nothing from dendrometer. cloud-volume is never imported here: caveclient
 needs it to fetch a skeleton and does not install it itself.
 """
 
+import csv
+import hashlib
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from caveclient import CAVEclient
 
@@ -34,6 +40,16 @@ DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "microns"
 PROOFREADING = "proofreading_status_and_strategy"
 NUCLEUS = "nucleus_detection_v0"
 SOURCE_TABLES = ((PROOFREADING, 1926), (NUCLEUS, 117), (NUCLEUS, 1926))
+
+# What the cache keeps of a skeleton: each array's type and shape. `root` is added as one int64.
+SKELETON_ARRAYS = {
+    "vertices": ("float64", (-1, 3)),
+    "edges": ("int64", (-1, 2)),
+    "radius": ("float64", (-1,)),
+    "compartment": ("int64", (-1,)),
+}
+WORKERS = 4
+MANIFEST_COLUMNS = ["path", "skeleton_version", "fetched", "sha256"]
 
 # The count at each step of SPEC_V2 §3.2.
 EXPECTED_COUNTS = {
@@ -168,6 +184,203 @@ def check_service(clients: dict[int, CAVEclient]) -> None:
         sys.exit("the reference cell changed; stopping before anything is fetched")
 
 
+def skeleton_arrays(sk: dict) -> dict[str, np.ndarray]:
+    """The five things the cache keeps of a reply, each in a fixed type and shape.
+
+    The service sends no radius at all for some one-point skeletons. The cache
+    then holds NaN for each point; no metric uses radius.
+    """
+    points = len(sk["vertices"])
+    arrays = {}
+    for name, (dtype, shape) in SKELETON_ARRAYS.items():
+        served = np.asarray(sk[name])
+        if name == "radius" and served.shape == () and served.item() is None:
+            served = np.full(points, np.nan)
+        arrays[name] = served.astype(dtype).reshape(shape)
+        if not np.array_equal(
+            arrays[name].reshape(served.shape), served, equal_nan=True
+        ):
+            raise ValueError(f"{name} does not fit {dtype} without loss")
+    for name in ("radius", "compartment"):
+        if len(arrays[name]) != points:
+            raise ValueError(
+                f"{name} has {len(arrays[name])} values for {points} points"
+            )
+    arrays["root"] = np.asarray(sk["root"], dtype="int64")
+    return arrays
+
+
+def checksum(arrays: dict[str, np.ndarray]) -> str:
+    """SHA-256 of the arrays' own bytes, in a fixed order. The file's bytes are not used."""
+    digest = hashlib.sha256()
+    for name in (*SKELETON_ARRAYS, "root"):
+        digest.update(np.ascontiguousarray(arrays[name]).tobytes())
+    return digest.hexdigest()
+
+
+def file_checksum(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def skeleton_path(root_id: int) -> Path:
+    return DATA_DIR / "skeletons" / f"{root_id}.npz"
+
+
+def save_skeleton(arrays: dict[str, np.ndarray], path: Path) -> None:
+    """Write under a temporary name, then rename."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + ".part")
+    with partial.open("wb") as f:
+        np.savez_compressed(f, **arrays)
+    partial.replace(path)
+
+
+def load_skeleton(path: Path) -> dict[str, np.ndarray]:
+    with np.load(path) as saved:
+        return {name: saved[name] for name in saved.files}
+
+
+def manifest_key(path: Path) -> str:
+    """A cache file's name in the manifest: its path under data/microns, with forward slashes."""
+    return path.relative_to(DATA_DIR).as_posix()
+
+
+def read_manifest() -> dict[str, dict[str, str]]:
+    """manifest.csv as {path: row}. Empty before the first fetch."""
+    path = DATA_DIR / "manifest.csv"
+    if not path.exists():
+        return {}
+    with path.open(newline="") as f:
+        return {row["path"]: row for row in csv.DictReader(f)}
+
+
+def write_rows(rows: list[dict], columns: list[str], path: Path) -> None:
+    """Write rows as CSV under a temporary name, then rename."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + ".part")
+    with partial.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(rows)
+    partial.replace(path)
+
+
+_thread = threading.local()
+
+
+def thread_client() -> CAVEclient:
+    """One client per download thread. A root id names one state of a cell, so any release serves it."""
+    if not hasattr(_thread, "client"):
+        _thread.client = make_client(RELEASES[-1])
+    return _thread.client
+
+
+def fetch_one(root_id: int, expected_sha: str | None) -> str | None:
+    """Fetch one skeleton into the cache. Returns None, or the reason it failed.
+
+    Nothing is raised: one bad skeleton never stops the run. A skeleton whose
+    checksum differs from the manifest's is not saved.
+    """
+    try:
+        arrays = skeleton_arrays(fetch_skeleton(thread_client(), root_id))
+        if expected_sha is not None and checksum(arrays) != expected_sha:
+            return "fetched skeleton differs from the manifest's checksum"
+        save_skeleton(arrays, skeleton_path(root_id))
+    except Exception as e:  # noqa: BLE001 - every failure is recorded, none is raised
+        return f"{type(e).__name__}: {e}"
+    return None
+
+
+def fetch_missing(
+    root_ids: list[int], manifest: dict[str, dict[str, str]]
+) -> dict[int, str]:
+    """Fetch every skeleton not yet in the cache, WORKERS at a time. Returns {root id: reason} for failures."""
+    missing = [root for root in root_ids if not skeleton_path(root).exists()]
+    print(
+        f"skeletons: {len(root_ids) - len(missing)} already cached, {len(missing)} to fetch"
+    )
+    expected = [
+        manifest.get(manifest_key(skeleton_path(root)), {}).get("sha256")
+        for root in missing
+    ]
+    failures = {}
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        for done, (root, error) in enumerate(
+            zip(missing, pool.map(fetch_one, missing, expected)), 1
+        ):
+            if error is not None:
+                failures[root] = error
+            if done % 200 == 0 or done == len(missing):
+                print(f"  {done} / {len(missing)} done, {len(failures)} failed")
+    return failures
+
+
+def sync_manifest(
+    paths: list[Path], manifest: dict[str, dict[str, str]]
+) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
+    """Check every cached file against the manifest, and add a row for each new one.
+
+    Returns the manifest and {path: reason} for files that differ from their row.
+    A skeleton's checksum is of its arrays; a table's is of the file's bytes.
+    """
+    manifest = dict(manifest)
+    failures = {}
+    for path in paths:
+        if not path.exists():
+            continue
+        key = manifest_key(path)
+        is_skeleton = path.suffix == ".npz"
+        sha = checksum(load_skeleton(path)) if is_skeleton else file_checksum(path)
+        if key not in manifest:
+            saved = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+            manifest[key] = {
+                "path": key,
+                "skeleton_version": str(SKELETON_VERSION) if is_skeleton else "",
+                "fetched": saved.date().isoformat(),
+                "sha256": sha,
+            }
+        elif manifest[key]["sha256"] != sha:
+            failures[key] = "cached file differs from the manifest's checksum"
+    return manifest, failures
+
+
+def make_cache(cohort: pd.DataFrame) -> int:
+    """Fetch what is missing, check the cache against the manifest, write the manifest and the failures."""
+    root_ids = sorted(set(cohort["root_id_v117"]) | set(cohort["root_id_v1926"]))
+    before = read_manifest()
+    fetch_failures = fetch_missing(root_ids, before)
+
+    tables = [table_path(table, release) for table, release in SOURCE_TABLES]
+    skeletons = [skeleton_path(root) for root in root_ids]
+    manifest, cache_failures = sync_manifest(tables + skeletons, before)
+    write_rows(
+        [manifest[key] for key in sorted(manifest)],
+        MANIFEST_COLUMNS,
+        DATA_DIR / "manifest.csv",
+    )
+
+    failures = {
+        manifest_key(skeleton_path(root)): why for root, why in fetch_failures.items()
+    }
+    failures |= cache_failures
+    rows = [{"path": key, "reason": failures[key]} for key in sorted(failures)]
+    write_rows(rows, ["path", "reason"], DATA_DIR / "failures.csv")
+
+    cached = {root for root in root_ids if skeleton_path(root).exists()}
+    both = (
+        cohort["root_id_v117"].isin(cached) & cohort["root_id_v1926"].isin(cached)
+    ).sum()
+    print(
+        f"cache: {len(cached)} of {len(root_ids)} skeletons; manifest.csv has {len(manifest)} rows"
+    )
+    print(
+        f"cells with both skeletons: {both} of {len(cohort)} ({both / len(cohort):.2%})"
+    )
+    for key, why in sorted(failures.items()):
+        print(f"  FAILED {key}: {why}")
+    return len(failures)
+
+
 def make_cohort(clients: dict[int, CAVEclient]) -> pd.DataFrame:
     """Save the three source tables, build the cohort from the saved files, write cohort.csv."""
     for table, release in SOURCE_TABLES:
@@ -190,9 +403,9 @@ def main() -> int:
     clients = {release: make_client(release) for release in RELEASES}
     check_service(clients)
     cohort = make_cohort(clients)
-    skeletons = pd.concat([cohort["root_id_v117"], cohort["root_id_v1926"]]).nunique()
-    print(f"cohort.csv: {len(cohort)} cells, {skeletons} skeletons to fetch")
-    return 0
+    print(f"cohort.csv: {len(cohort)} cells")
+    failed = make_cache(cohort)
+    return 0 if failed == 0 else 1
 
 
 if __name__ == "__main__":

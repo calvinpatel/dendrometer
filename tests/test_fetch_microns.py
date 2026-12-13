@@ -1,12 +1,11 @@
 """The fetch script's own logic, run against a stand-in for caveclient.
 
-The script is loaded from its path with a fake `caveclient` module in place,
-so these tests need neither the real package nor the network.
+The `fetch_microns` fixture (in conftest.py) loads the script from its path
+with a fake `caveclient` module in place, so these tests need neither the real
+package nor the network.
 """
 
 import ast
-import importlib.util
-import sys
 import types
 from pathlib import Path
 
@@ -22,18 +21,6 @@ SKELETON_CALLS = {
     "skeletons_exist",
     "generate_bulk_skeletons_async",
 }
-
-
-@pytest.fixture
-def fetch_microns(monkeypatch):
-    """The script as a module, importable without the real caveclient."""
-    fake = types.ModuleType("caveclient")
-    fake.CAVEclient = object
-    monkeypatch.setitem(sys.modules, "caveclient", fake)
-    spec = importlib.util.spec_from_file_location("fetch_microns", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class FakeSkeletonService:

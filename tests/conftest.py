@@ -3,8 +3,14 @@ from pathlib import Path
 import pytest
 import pandas as pd
 
+import importlib.util
+import sys
+import types
+
 REFERENCE_DIR = Path(__file__).parent.parent / "data" / "reference"
 SNAPSHOT_DIR = Path(__file__).parent.parent / "data" / "snapshot"
+
+FETCH_MICRONS = Path(__file__).parent.parent / "scripts" / "fetch_microns.py"
 
 
 @pytest.fixture(scope="session")
@@ -27,3 +33,15 @@ def snapshot_dir() -> Path:
     if not (SNAPSHOT_DIR / "swc").is_dir():
         pytest.skip("snapshot not present (expected in CI)")
     return SNAPSHOT_DIR
+
+
+@pytest.fixture
+def fetch_microns(monkeypatch):
+    """scripts/fetch_microns.py as a module, importable without the real caveclient."""
+    fake = types.ModuleType("caveclient")
+    fake.CAVEclient = object
+    monkeypatch.setitem(sys.modules, "caveclient", fake)
+    spec = importlib.util.spec_from_file_location("fetch_microns", FETCH_MICRONS)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module

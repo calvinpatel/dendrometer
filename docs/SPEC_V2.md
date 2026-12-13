@@ -100,8 +100,9 @@ A cell with the same root id at both versions is kept. Its difference is zero on
 A fetch script builds the cohort table and downloads every skeleton once.
 
 - `data/microns/cohort.csv` holds one row per cohort cell: nucleus id, both root ids, both strategies. Committed.
-- `data/microns/skeletons/<root_id>.npz` holds one skeleton: vertices, edges, radius, compartment, root. Gitignored.
-- `data/microns/manifest.csv` records each skeleton's root id, skeleton version, fetch date, and a checksum of its arrays. Committed. The first fetch writes it and later fetches are checked against it.
+- `data/microns/skeletons/<root_id>.npz` holds one skeleton: vertices, edges, radius, compartment, root. Where the service sends no radius, the file holds NaN. Gitignored.
+- `data/microns/manifest.csv` records each skeleton's root id, skeleton version, fetch date, and a checksum of its arrays. Committed. The first fetch writes it and later fetches are checked against it. A skeleton that differs from its manifest row is listed as a failure and not saved.
+- `data/microns/failures.csv` lists every skeleton that could not be fetched or that differs from the manifest, with the reason. Committed.
 - `data/microns/tables/` holds the proofreading table at v1926 and the nucleus table at v117 and v1926, as fetched. Gitignored, and listed in the manifest. The cohort is built from these saved tables, and the count test reads them.
 - `data/microns/service_swc/<root_id>.csv` holds the service's own SWC for the 20 Tier 5 cells. Gitignored, and listed in the manifest.
 
@@ -255,7 +256,7 @@ src/dendrometer/
 └── cli.py           gains `dendrometer microns`
 scripts/fetch_microns.py    cohort table and skeleton cache; the only file that imports caveclient
 scripts/fetch_microns.py.lock   the fetch script's own lockfile
-data/microns/               cohort.csv and manifest.csv (committed); skeletons/, tables/ and service_swc/ (gitignored)
+data/microns/               cohort.csv, manifest.csv and failures.csv (committed); skeletons/, tables/ and service_swc/ (gitignored)
 results/microns/            written by `dendrometer microns` (gitignored)
 ```
 

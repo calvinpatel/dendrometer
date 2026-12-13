@@ -1,0 +1,126 @@
+"""The MICrONS cache as the fetch left it (SPEC_V2 §3.3).
+
+manifest.csv, failures.csv and cohort.csv are committed, so their tests run in
+CI. The skeleton files are not, so the tests that open them run on Cal's
+machine and skip elsewhere.
+"""
+
+import csv
+import hashlib
+import re
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+MICRONS_DIR = Path(__file__).parent.parent / "data" / "microns"
+SKELETONS_DIR = MICRONS_DIR / "skeletons"
+TABLES = (
+    "tables/nucleus_detection_v0_v117.csv",
+    "tables/nucleus_detection_v0_v1926.csv",
+    "tables/proofreading_status_and_strategy_v1926.csv",
+)
+REFERENCE_ROOT = "864691135572530981"  # nucleus 588983 at v1926 (SPEC_V2 §7, Tier 5)
+
+
+def read_rows(name: str) -> list[dict[str, str]]:
+    path = MICRONS_DIR / name
+    if not path.exists():
+        pytest.skip(f"data/microns/{name} not built yet")
+    with path.open(newline="") as f:
+        return list(csv.DictReader(f))
+
+
+@pytest.fixture(scope="module")
+def manifest() -> dict[str, dict[str, str]]:
+    return {row["path"]: row for row in read_rows("manifest.csv")}
+
+
+@pytest.fixture(scope="module")
+def failed() -> set[str]:
+    return {row["path"] for row in read_rows("failures.csv")}
+
+
+@pytest.fixture(scope="module")
+def cohort() -> list[dict[str, str]]:
+    return read_rows("cohort.csv")
+
+
+@pytest.fixture(scope="module")
+def skeletons_dir() -> Path:
+    if not SKELETONS_DIR.is_dir():
+        pytest.skip("MICrONS skeletons not present (expected in CI)")
+    return SKELETONS_DIR
+
+
+def arrays_checksum(path: Path) -> str:
+    """The manifest's checksum of a skeleton, worked out here and not by the fetch script."""
+    digest = hashlib.sha256()
+    with np.load(path) as saved:
+        for name in ("vertices", "edges", "radius", "compartment", "root"):
+            digest.update(np.ascontiguousarray(saved[name]).tobytes())
+    return digest.hexdigest()
+
+
+def test_manifest_rows_are_well_formed(manifest):
+    rows = read_rows("manifest.csv")
+    assert [row["path"] for row in rows] == sorted(
+        manifest
+    )  # sorted, and no path twice
+    for row in rows:
+        assert re.fullmatch(r"[0-9a-f]{64}", row["sha256"])
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", row["fetched"])
+    kinds = Counter(row["path"].split("/")[0] for row in rows)
+    assert set(kinds) <= {"tables", "skeletons", "service_swc"}
+    versions = {
+        row["skeleton_version"] for row in rows if row["path"].startswith("skeletons/")
+    }
+    assert versions == {"4"}
+
+
+def test_manifest_lists_the_three_source_tables(manifest):
+    for table in TABLES:
+        assert table in manifest
+        assert manifest[table]["skeleton_version"] == ""
+
+
+def test_every_cohort_skeleton_is_cached_or_listed_as_failed(manifest, failed, cohort):
+    needed = {
+        f"skeletons/{cell[column]}.npz"
+        for cell in cohort
+        for column in ("root_id_v117", "root_id_v1926")
+    }
+    assert len(needed) == 4266
+    assert needed - set(manifest) - failed == set()
+
+
+def test_at_least_99_percent_of_cells_have_both_skeletons(manifest, failed, cohort):
+    def cached(root_id: str) -> bool:
+        path = f"skeletons/{root_id}.npz"
+        return path in manifest and path not in failed
+
+    both = sum(
+        cached(cell["root_id_v117"]) and cached(cell["root_id_v1926"])
+        for cell in cohort
+    )
+    assert both / len(cohort) >= 0.99
+
+
+def test_cached_skeletons_match_the_manifest(manifest, skeletons_dir):
+    paths = sorted(path for path in manifest if path.startswith("skeletons/"))
+    sample = paths[:: max(1, len(paths) // 100)]  # about 100, evenly spaced
+    for path in sample:
+        assert arrays_checksum(MICRONS_DIR / path) == manifest[path]["sha256"], path
+
+
+def test_reference_skeleton_is_what_the_spec_says(skeletons_dir):
+    with np.load(skeletons_dir / f"{REFERENCE_ROOT}.npz") as saved:
+        vertices, edges = saved["vertices"], saved["edges"]
+        compartment, root = saved["compartment"], int(saved["root"])
+    assert vertices.shape == (7445, 3)
+    assert edges.shape == (7444, 2)
+    assert root == 7444
+    assert Counter(compartment.tolist()) == {1: 1, 2: 3962, 3: 3482}
+    lengths = np.linalg.norm(vertices[edges[:, 0]] - vertices[edges[:, 1]], axis=1)
+    assert lengths.sum() / 1000 == pytest.approx(14846.251, abs=0.001)

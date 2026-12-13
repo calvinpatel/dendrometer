@@ -6,6 +6,7 @@ The v2 spec was drafted on 2026-12-11 from three checks run on Cal's machine tha
 
 Changes since the baseline, newest first. Format: `- YYYY-MM-DD — what changed. Why.`
 
+- 2026-12-12 — §3.3: a skeleton that differs from its manifest row is listed in failures.csv and not saved; failures.csv is committed; a skeleton served without a radius is cached with NaN. The fetch needed a rule for a checksum mismatch and a home for "failures listed", and one v117 skeleton came with no radius.
 - 2026-12-12 — §3.2: recorded the strategy split of the 2,167 cohort cells and the 4,266 skeletons the fetch needs. Phase 0 built the cohort from the whole tables, and every earlier count held.
 - 2026-12-12 — §8 and D18: the fetch script also pins cloud-volume 12.16.2. caveclient's skeleton calls fail without it, and caveclient doesn't install it.
 - 2026-12-12 — §3.3 and §7: skeleton version pinned to 4 and named on every call. It is caveclient 8.3.0's built-in default, so the earlier checks already used it, and Phase 0 reproduced all twelve §7 rows with it.
