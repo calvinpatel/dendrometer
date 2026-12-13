@@ -28,15 +28,40 @@ def reply(points: int = 4, shift: float = 0.0) -> dict:
     }
 
 
-class FakeSkeletonService:
-    """Serves `replies[root_id]`, raises for a root in `broken`, and records each call."""
+def swc_of(sk: dict, extra_rows: int = 0) -> pd.DataFrame:
+    """The same skeleton as the service's SWC table: one row per point, in µm."""
+    points = len(sk["vertices"]) + extra_rows
+    rows = np.arange(points)
+    return pd.DataFrame(
+        {
+            "id": rows,
+            "type": [1] + [3] * (points - 1),
+            "x": rows * 1.0,
+            "y": 0.0,
+            "z": 0.0,
+            "radius": 0.5,
+            "parent": rows - 1,
+        }
+    )
 
-    def __init__(self, replies: dict, broken: tuple = ()):
+
+class FakeSkeletonService:
+    """Serves `replies[root_id]` as a dict or as an SWC table, and records each call.
+
+    A root in `broken` raises when asked for as a dict.
+    """
+
+    def __init__(self, replies: dict, broken: tuple = (), swc_extra_rows: int = 0):
         self.replies = replies
         self.broken = broken
+        self.swc_extra_rows = swc_extra_rows
         self.calls = []
+        self.swc_calls = []
 
-    def get_skeleton(self, root_id, **kwargs):
+    def get_skeleton(self, root_id, output_format="dict", **kwargs):
+        if output_format == "swc":
+            self.swc_calls.append(root_id)
+            return swc_of(self.replies[root_id], self.swc_extra_rows)
         self.calls.append(root_id)
         if root_id in self.broken:
             raise OSError(f"503 Server Error for root {root_id}")
@@ -51,10 +76,10 @@ def cache(fetch_microns, tmp_path, monkeypatch):
 
 
 def serve(
-    script, monkeypatch, replies: dict, broken: tuple = ()
+    script, monkeypatch, replies: dict, broken: tuple = (), swc_extra_rows: int = 0
 ) -> FakeSkeletonService:
     """Make every client the script builds talk to one fake skeleton service."""
-    service = FakeSkeletonService(replies, broken)
+    service = FakeSkeletonService(replies, broken, swc_extra_rows)
     monkeypatch.setattr(
         script, "make_client", lambda release: types.SimpleNamespace(skeleton=service)
     )
@@ -186,6 +211,69 @@ def test_fetch_missing_fetches_only_what_is_missing(cache, monkeypatch):
     assert script.skeleton_path(ROOT_B).exists()
 
 
+def test_tier5_roots_are_evenly_spaced_by_nucleus_id(fetch_microns):
+    nuclei = list(range(100, 139))  # 39 cells, so every second one is picked
+    shuffled = nuclei[20:] + nuclei[:20]
+    cohort = pd.DataFrame(
+        {"nucleus_id": shuffled, "root_id_v1926": [1000 + n for n in shuffled]}
+    )
+    assert fetch_microns.tier5_roots(cohort) == [1000 + n for n in range(100, 139, 2)]
+
+
+def cache_skeleton(script, root_id: int, points: int) -> None:
+    script.save_skeleton(
+        script.skeleton_arrays(reply(points=points)), script.skeleton_path(root_id)
+    )
+
+
+def test_fetch_one_swc_saves_the_service_table(cache, monkeypatch):
+    script, _ = cache
+    serve(script, monkeypatch, {ROOT_A: reply(points=4)})
+    cache_skeleton(script, ROOT_A, points=4)
+
+    assert script.fetch_one_swc(ROOT_A, None) is None
+
+    saved = pd.read_csv(script.service_swc_path(ROOT_A))
+    assert saved.equals(swc_of(reply(points=4)))
+
+
+def test_fetch_one_swc_refuses_a_table_of_another_size(cache, monkeypatch):
+    script, folder = cache
+    serve(script, monkeypatch, {ROOT_A: reply(points=4)}, swc_extra_rows=1)
+    cache_skeleton(script, ROOT_A, points=4)
+
+    error = script.fetch_one_swc(ROOT_A, None)
+
+    assert error == "service SWC has 5 points, the cached skeleton has 4"
+    assert not (folder / "service_swc").exists()
+
+
+def test_fetch_one_swc_does_not_save_a_table_that_differs_from_the_manifest(
+    cache, monkeypatch
+):
+    script, folder = cache
+    serve(script, monkeypatch, {ROOT_A: reply(points=4)})
+    cache_skeleton(script, ROOT_A, points=4)
+
+    error = script.fetch_one_swc(ROOT_A, "0" * 64)
+
+    assert error == "fetched service SWC differs from the manifest's checksum"
+    assert list((folder / "service_swc").iterdir()) == []  # no file, and no .part
+
+
+def test_sync_manifest_marks_what_came_from_the_skeleton_service(cache):
+    script, _ = cache
+    swc = script.service_swc_path(ROOT_A)
+    script.write_csv(swc_of(reply()), swc)
+
+    manifest, failures = script.sync_manifest([swc], {})
+
+    assert failures == {}
+    row = manifest[f"service_swc/{ROOT_A}.csv"]
+    assert row["skeleton_version"] == "4"
+    assert row["sha256"] == script.file_checksum(swc)
+
+
 def test_sync_manifest_adds_a_row_for_each_new_file(cache):
     script, folder = cache
     arrays = script.skeleton_arrays(reply())
@@ -232,7 +320,11 @@ def test_make_cache_twice_fetches_once_and_leaves_the_manifest_alone(
         script, monkeypatch, {ROOT_A: reply(), ROOT_B: reply(5), ROOT_C: reply(1)}
     )
     cohort = pd.DataFrame(
-        {"root_id_v117": [ROOT_B, ROOT_C], "root_id_v1926": [ROOT_A, ROOT_C]}
+        {
+            "nucleus_id": [1, 2],
+            "root_id_v117": [ROOT_B, ROOT_C],
+            "root_id_v1926": [ROOT_A, ROOT_C],
+        }
     )
 
     assert script.make_cache(cohort) == 0
@@ -242,9 +334,15 @@ def test_make_cache_twice_fetches_once_and_leaves_the_manifest_alone(
     assert sorted(service.calls) == sorted(
         [ROOT_A, ROOT_B, ROOT_C]
     )  # the second run fetched nothing
+    assert service.swc_calls == [
+        ROOT_A,
+        ROOT_C,
+    ]  # the two cells' v1926 roots, once each
     assert (folder / "manifest.csv").read_bytes() == first
     assert (folder / "failures.csv").read_text().strip() == "path,reason"
-    assert "cells with both skeletons: 2 of 2 (100.00%)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "cells with both skeletons: 2 of 2 (100.00%)" in out
+    assert "service SWCs for Tier 5: 2 of 2" in out
 
 
 def test_make_cache_lists_failures_and_carries_on(cache, monkeypatch, capsys):
@@ -252,7 +350,11 @@ def test_make_cache_lists_failures_and_carries_on(cache, monkeypatch, capsys):
     monkeypatch.setattr(script, "SOURCE_TABLES", ())
     serve(script, monkeypatch, {ROOT_A: reply(), ROOT_C: reply(1)}, broken=(ROOT_B,))
     cohort = pd.DataFrame(
-        {"root_id_v117": [ROOT_B, ROOT_C], "root_id_v1926": [ROOT_A, ROOT_C]}
+        {
+            "nucleus_id": [1, 2],
+            "root_id_v117": [ROOT_B, ROOT_C],
+            "root_id_v1926": [ROOT_A, ROOT_C],
+        }
     )
 
     assert script.make_cache(cohort) == 1

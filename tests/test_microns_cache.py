@@ -23,6 +23,13 @@ TABLES = (
 )
 REFERENCE_ROOT = "864691135572530981"  # nucleus 588983 at v1926 (SPEC_V2 §7, Tier 5)
 
+# The 20 cells Tier 5 checks against the service's own SWC: every 114th of the
+# 2,167 cohort cells, sorted by nucleus id.
+TIER5_NUCLEI = [
+    63612, 255156, 256762, 260552, 262787, 265037, 269695, 291316, 294418, 296540,
+    298897, 301121, 304979, 307113, 309483, 333396, 363826, 452379, 553492, 619464,
+]  # fmt: skip
+
 
 def read_rows(name: str) -> list[dict[str, str]]:
     path = MICRONS_DIR / name
@@ -73,10 +80,9 @@ def test_manifest_rows_are_well_formed(manifest):
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", row["fetched"])
     kinds = Counter(row["path"].split("/")[0] for row in rows)
     assert set(kinds) <= {"tables", "skeletons", "service_swc"}
-    versions = {
-        row["skeleton_version"] for row in rows if row["path"].startswith("skeletons/")
-    }
-    assert versions == {"4"}
+    for row in rows:
+        from_tables = row["path"].startswith("tables/")
+        assert row["skeleton_version"] == ("" if from_tables else "4")
 
 
 def test_manifest_lists_the_three_source_tables(manifest):
@@ -124,3 +130,39 @@ def test_reference_skeleton_is_what_the_spec_says(skeletons_dir):
     assert Counter(compartment.tolist()) == {1: 1, 2: 3962, 3: 3482}
     lengths = np.linalg.norm(vertices[edges[:, 0]] - vertices[edges[:, 1]], axis=1)
     assert lengths.sum() / 1000 == pytest.approx(14846.251, abs=0.001)
+
+
+def tier5_cells(cohort: list[dict[str, str]]) -> list[dict[str, str]]:
+    ordered = sorted(cohort, key=lambda cell: int(cell["nucleus_id"]))
+    return [ordered[i * (len(ordered) - 1) // 19] for i in range(20)]
+
+
+def test_tier5_cells_are_the_twenty_recorded_here(cohort):
+    assert [int(cell["nucleus_id"]) for cell in tier5_cells(cohort)] == TIER5_NUCLEI
+
+
+def test_manifest_lists_the_tier5_service_swcs(manifest, cohort):
+    for cell in tier5_cells(cohort):
+        assert f"service_swc/{cell['root_id_v1926']}.csv" in manifest
+
+
+def test_service_swcs_agree_with_the_cached_skeletons(cohort, skeletons_dir):
+    for cell in tier5_cells(cohort):
+        root_id = cell["root_id_v1926"]
+        swc = read_rows(f"service_swc/{root_id}.csv")
+        row_of = {row["id"]: i for i, row in enumerate(swc)}
+        xyz = np.array([[float(row[axis]) for axis in "xyz"] for row in swc])
+        child = [i for i, row in enumerate(swc) if row["parent"] != "-1"]
+        parent = [row_of[swc[i]["parent"]] for i in child]
+        swc_um = np.linalg.norm(xyz[child] - xyz[parent], axis=1).sum()
+
+        with np.load(skeletons_dir / f"{root_id}.npz") as saved:
+            vertices, edges = saved["vertices"], saved["edges"]
+            compartment = saved["compartment"]
+        ends = vertices[edges[:, 0]] - vertices[edges[:, 1]]
+        cache_um = np.linalg.norm(ends, axis=1).sum() / 1000
+
+        assert len(swc) == len(vertices), root_id
+        types = Counter(int(row["type"]) for row in swc)
+        assert types == Counter(compartment.tolist()), root_id
+        assert swc_um == pytest.approx(cache_um, rel=1e-9), root_id

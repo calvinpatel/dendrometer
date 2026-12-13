@@ -49,6 +49,7 @@ SKELETON_ARRAYS = {
     "compartment": ("int64", (-1,)),
 }
 WORKERS = 4
+TIER5_CELLS = 20
 MANIFEST_COLUMNS = ["path", "skeleton_version", "fetched", "sha256"]
 
 # The count at each step of SPEC_V2 §3.2.
@@ -88,6 +89,13 @@ def fetch_skeleton(client: CAVEclient, root_id: int) -> dict:
             f"root {root_id}: asked for skeleton version {SKELETON_VERSION}, got {served}"
         )
     return sk
+
+
+def fetch_service_swc(client: CAVEclient, root_id: int) -> pd.DataFrame:
+    """The service's own SWC of a skeleton, at the pinned skeleton version: one row per point, in µm."""
+    return client.skeleton.get_skeleton(
+        root_id, skeleton_version=SKELETON_VERSION, output_format="swc"
+    )
 
 
 def table_path(table: str, release: int) -> Path:
@@ -226,6 +234,17 @@ def skeleton_path(root_id: int) -> Path:
     return DATA_DIR / "skeletons" / f"{root_id}.npz"
 
 
+def service_swc_path(root_id: int) -> Path:
+    return DATA_DIR / "service_swc" / f"{root_id}.csv"
+
+
+def tier5_roots(cohort: pd.DataFrame) -> list[int]:
+    """The v1926 roots of the cells Tier 5 checks: 20, evenly spaced through the cohort by nucleus id."""
+    ordered = cohort.sort_values("nucleus_id")
+    rows = [i * (len(ordered) - 1) // (TIER5_CELLS - 1) for i in range(TIER5_CELLS)]
+    return list(dict.fromkeys(ordered["root_id_v1926"].iloc[rows].tolist()))
+
+
 def save_skeleton(arrays: dict[str, np.ndarray], path: Path) -> None:
     """Write under a temporary name, then rename."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -291,6 +310,49 @@ def fetch_one(root_id: int, expected_sha: str | None) -> str | None:
     return None
 
 
+def fetch_one_swc(root_id: int, expected_sha: str | None) -> str | None:
+    """Fetch one service SWC into the cache. Returns None, or the reason it failed.
+
+    The SWC must have as many points as the cached skeleton of the same root,
+    and must match the manifest's checksum if the manifest has one.
+    """
+    path = service_swc_path(root_id)
+    partial = path.with_name(path.name + ".part")
+    try:
+        swc = fetch_service_swc(thread_client(), root_id)
+        points = len(load_skeleton(skeleton_path(root_id))["vertices"])
+        if len(swc) != points:
+            return (
+                f"service SWC has {len(swc)} points, the cached skeleton has {points}"
+            )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        swc.to_csv(partial, index=False)
+        if expected_sha is not None and file_checksum(partial) != expected_sha:
+            partial.unlink()
+            return "fetched service SWC differs from the manifest's checksum"
+        partial.replace(path)
+    except Exception as e:  # noqa: BLE001 - every failure is recorded, none is raised
+        return f"{type(e).__name__}: {e}"
+    return None
+
+
+def fetch_missing_swcs(
+    root_ids: list[int], manifest: dict[str, dict[str, str]]
+) -> dict[int, str]:
+    """Fetch every Tier 5 service SWC not yet in the cache, one at a time. Returns failures."""
+    missing = [root for root in root_ids if not service_swc_path(root).exists()]
+    print(
+        f"service SWCs: {len(root_ids) - len(missing)} already cached, {len(missing)} to fetch"
+    )
+    failures = {}
+    for root in missing:
+        expected = manifest.get(manifest_key(service_swc_path(root)), {}).get("sha256")
+        error = fetch_one_swc(root, expected)
+        if error is not None:
+            failures[root] = error
+    return failures
+
+
 def fetch_missing(
     root_ids: list[int], manifest: dict[str, dict[str, str]]
 ) -> dict[int, str]:
@@ -321,7 +383,7 @@ def sync_manifest(
     """Check every cached file against the manifest, and add a row for each new one.
 
     Returns the manifest and {path: reason} for files that differ from their row.
-    A skeleton's checksum is of its arrays; a table's is of the file's bytes.
+    A skeleton's checksum is of its arrays; a CSV's is of the file's bytes.
     """
     manifest = dict(manifest)
     failures = {}
@@ -329,13 +391,16 @@ def sync_manifest(
         if not path.exists():
             continue
         key = manifest_key(path)
-        is_skeleton = path.suffix == ".npz"
-        sha = checksum(load_skeleton(path)) if is_skeleton else file_checksum(path)
+        from_skeleton_service = key.split("/")[0] != "tables"
+        is_arrays = path.suffix == ".npz"
+        sha = checksum(load_skeleton(path)) if is_arrays else file_checksum(path)
         if key not in manifest:
             saved = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
             manifest[key] = {
                 "path": key,
-                "skeleton_version": str(SKELETON_VERSION) if is_skeleton else "",
+                "skeleton_version": str(SKELETON_VERSION)
+                if from_skeleton_service
+                else "",
                 "fetched": saved.date().isoformat(),
                 "sha256": sha,
             }
@@ -347,12 +412,15 @@ def sync_manifest(
 def make_cache(cohort: pd.DataFrame) -> int:
     """Fetch what is missing, check the cache against the manifest, write the manifest and the failures."""
     root_ids = sorted(set(cohort["root_id_v117"]) | set(cohort["root_id_v1926"]))
+    swc_roots = tier5_roots(cohort)
     before = read_manifest()
     fetch_failures = fetch_missing(root_ids, before)
+    swc_failures = fetch_missing_swcs(swc_roots, before)
 
     tables = [table_path(table, release) for table, release in SOURCE_TABLES]
     skeletons = [skeleton_path(root) for root in root_ids]
-    manifest, cache_failures = sync_manifest(tables + skeletons, before)
+    swcs = [service_swc_path(root) for root in swc_roots]
+    manifest, cache_failures = sync_manifest(tables + skeletons + swcs, before)
     write_rows(
         [manifest[key] for key in sorted(manifest)],
         MANIFEST_COLUMNS,
@@ -360,7 +428,10 @@ def make_cache(cohort: pd.DataFrame) -> int:
     )
 
     failures = {
-        manifest_key(skeleton_path(root)): why for root, why in fetch_failures.items()
+        manifest_key(skeleton_path(r)): why for r, why in fetch_failures.items()
+    }
+    failures |= {
+        manifest_key(service_swc_path(r)): why for r, why in swc_failures.items()
     }
     failures |= cache_failures
     rows = [{"path": key, "reason": failures[key]} for key in sorted(failures)]
@@ -375,6 +446,9 @@ def make_cache(cohort: pd.DataFrame) -> int:
     )
     print(
         f"cells with both skeletons: {both} of {len(cohort)} ({both / len(cohort):.2%})"
+    )
+    print(
+        f"service SWCs for Tier 5: {sum(path.exists() for path in swcs)} of {len(swcs)}"
     )
     for key, why in sorted(failures.items()):
         print(f"  FAILED {key}: {why}")
