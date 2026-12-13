@@ -17,3 +17,8 @@ data/snapshot/
 data/reference/
 results/
 .hypothesis/
+
+# MICrONS cache (see docs/SPEC_V2.md §3.3)
+data/microns/tables/
+data/microns/skeletons/
+data/microns/service_swc/

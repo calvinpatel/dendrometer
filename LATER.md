@@ -6,5 +6,4 @@
 - Load the 3D view lazily (React.lazy) so the neuron list appears before the 1.9 MB Plotly bundle.
 - CLAUDE.md needs the v2 commands and traps (one-point soma, nanometres, ids as strings, never commit skeletons) once Phase 0 settles them.
 - Decide what the fetch does when a re-downloaded skeleton doesn't match the manifest checksum.
-- Count test: also assert that `pt_root_id` is unique in the proofreading table.
 - Branch counts on MICrONS cells lean on v1's rule for three or more children, which has no outside reference. Say so in the README if those metrics are headlined.

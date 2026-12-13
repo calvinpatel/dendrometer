@@ -65,7 +65,7 @@ Access is through `caveclient`, with one client per version: `CAVEclient("minnie
 ### 3.2 Cohort
 
 1. Start from the 2,345 rows of the proofreading table at v1926.
-2. Keep cells whose v1926 root holds exactly one nucleus: **2,261**. That nucleus's id is the cell's nucleus id. The proofreading table's own `id` column is a row number. The 84 dropped all have dendrite strategy `none`.
+2. Keep cells whose v1926 root holds exactly one nucleus: **2,261**. That nucleus's id is the cell's nucleus id. The proofreading table's own `id` column is a row number. The 84 dropped hold no nucleus, and all have dendrite strategy `none`.
 3. Look up each cell's root at v117 by nucleus id. All 2,261 have one. 2,193 have a different root id from v1926, and 68 have the same one.
 4. Keep cells whose v117 root also holds exactly one nucleus: **2,167 cells (2,099 with a changed id, 68 with the same id)**. The 94 dropped sat in a v117 root holding two or more nuclei. One of those roots held 1,740.
 
@@ -82,7 +82,16 @@ Among the 2,261 cells of step 2:
 | | | | `axon_interareal` | 120 |
 | | | | `none` | 41 |
 
-Phase 0 records the same split for the 2,167 cohort cells, and the count test then asserts it.
+Among the 2,167 cohort cells:
+
+| Dendrite strategy | Cells | | Axon strategy | Cells |
+|---|---|---|---|---|
+| `dendrite_extended` | 1,932 | | `axon_partially_extended` | 1,266 |
+| `dendrite_clean` | 235 | | `axon_fully_extended` | 740 |
+| | | | `axon_interareal` | 120 |
+| | | | `none` | 41 |
+
+The count test asserts both tables. The cohort needs 4,266 distinct skeletons: 2,167 at v1926 and 2,099 more at v117.
 
 A cell with the same root id at both versions is kept. Its difference is zero on every metric, which is a real result.
 
