@@ -1,6 +1,6 @@
 # Dendrometer v2 — Spec
 
-Last changed 2026-12-12 · Changes: [`SPEC_V2_CHANGELOG.md`](./SPEC_V2_CHANGELOG.md) · Builds on [`SPEC.md`](./SPEC.md) (v1)
+Last changed 2026-12-14 · Changes: [`SPEC_V2_CHANGELOG.md`](./SPEC_V2_CHANGELOG.md) · Builds on [`SPEC.md`](./SPEC.md) (v1)
 
 ---
 
@@ -95,6 +95,8 @@ The count test asserts both tables. The cohort needs 4,266 distinct skeletons: 2
 
 A cell with the same root id at both versions is kept. Its difference is zero on every metric, which is a real result.
 
+Nine cohort cells have a v117 skeleton that is a single point with no soma (§3.4). They stay in `cohort.csv` and are counted, not measured, which leaves **2,158 measured cells**.
+
 ### 3.3 Cache
 
 A fetch script builds the cohort table and downloads every skeleton once.
@@ -116,14 +118,17 @@ The token stays on Cal's machine. It is never in the repo, in CI, or in the imag
 
 ### 3.4 Skeleton format
 
-Checked on Cal's machine for the cells in §7. Phase 0 confirms it across the cache.
+Surveyed across all 4,266 cached skeletons in Phase 0.
 
-- `vertices` is an (N, 3) array in nanometres. `radius` is per point, in nanometres.
+- `vertices` is an (N, 3) array in nanometres. `radius` is per point, in nanometres. One skeleton was served without a radius (§3.3).
 - `edges` is an (E, 2) array of row numbers. There are no ids and no parent column.
-- `compartment` is per point: 1, 2 or 3. One skeleton had no axon points at all.
-- `root` is the row of the single soma point. It is not the first row.
+- `compartment` is per point: 1, 2 or 3. No other code appears.
+- Every skeleton is one tree: one piece, with one edge fewer than it has points.
+- `root` is the row of the single soma point, and it is always the last row. The exception is nine v117 skeletons, each a single dendrite-coded point with no soma and no edges.
 - Rows are not in parent-before-child order, and the order of the two ends of an edge is not guaranteed.
-- An axon may leave the soma or a dendrite. In four of the six cells the axon leaves a dendrite, at a point where the dendrite carries on. In the other two it leaves the soma. None of the 12 skeletons has a dendrite point under an axon point.
+- A skeleton has at most one axon stem. It leaves the soma in most cells and a dendrite in the rest (1,636 and 464 at v1926). No skeleton has a dendrite point under an axon point.
+- Many skeletons have no axon points: 1,016 at v117 and 67 at v1926. Everything in them that is not the soma is coded dendrite (§5).
+- Almost every skeleton has a point with three or more children. The soma has a median of 8.
 
 ### 3.5 Terms of use
 
@@ -143,6 +148,7 @@ def write_swc(m: Morphology, path: Path) -> None: ...
 - Coordinates and radius are divided by 1,000 to give micrometres. Coordinates stay in the dataset's frame and are not re-centred, so the two versions of a cell line up.
 - Types are the compartment codes.
 - If the walk does not reach every point, the skeleton is in more than one piece. That raises `ValueError` with the number reached and the total. A piece is never dropped silently.
+- If the root is not a soma point, there is nothing to measure from. That raises `ValueError` too.
 - The issues returned are warnings, and the cell is still measured: `MULTIFURCATION`, as in v1, and `DENDRITE_UNDER_AXON`. Each is reported once per cell, with a count.
 
 ## 5. Metrics by compartment
@@ -169,23 +175,34 @@ A dendrite point whose parent is an axon point is reported as a warning. It is s
 
 The Sholl profile stays dendrite-only and is not part of the comparison.
 
+**Labels at v117.** A v1926 skeleton is measured with its own compartment codes. A v117 skeleton is measured with v1926's codes carried over to it:
+
+```python
+def carry_labels(old: Morphology, new: Morphology, distance_um: float = 0.5) -> Morphology: ...
+```
+
+- A v117 point with a v1926 point of the same cell within the matching distance (§6) takes that point's code.
+- Any other v117 point takes the code of the nearest such point on its way to the soma. A wrongly attached piece therefore counts toward the compartment it hung from.
+
+The service's own v117 codes are not used for the comparison. It gives no axon codes for 1,016 of the v117 skeletons and codes everything in them as dendrite, so "dendrite at v117" would mean a different thing in half the cells. Where the service codes both versions (1,146 cells), its v117 codes agree with the carried ones at 99.50% of matched points.
+
 ## 6. Comparison
 
-For each cohort cell and each compartment, v2 holds the eight metrics at v117 and at v1926.
+For each measured cell and each compartment, v2 holds the eight metrics at v117 and at v1926. The v117 skeleton is measured with carried labels (§5).
 
 - **Difference:** `(v117 − v1926) / v1926 × 100`. Negative means the v117 cell had less. When both values are zero the difference is zero. When only the v1926 value is zero the difference is undefined; it is skipped and counted.
 - **Added length:** a v1926 point is new if no v117 point of the same cell lies within the matching distance. Added length is the sum of the segments whose child point is new.
 - **Removed length:** the same in reverse. A v117 point is gone if no v1926 point lies within the matching distance.
 
-The matching distance is 0.5 µm. Matching ignores compartment. Added and removed length are reported per compartment, by the child point's label in its own version.
+The matching distance is 0.5 µm. Matching ignores compartment. Added and removed length are reported per compartment, by the child point's code: v1926's own for added length, the carried code for removed length.
 
 Net change alone can hide what happened: one checked axon doubled in length while losing 35 tips. Added and removed length separate the two. Removed length is mostly merge errors taken out, and added length is mostly split errors filled in.
 
 For each cell the report also gives added minus removed next to the net change in total length. They should be close. The gap is reported, not judged.
 
-**Summaries.** Dendrite metrics are grouped by dendrite strategy. Axon metrics are grouped by axon strategy, leaving out cells with axon strategy `none`. For each metric and group: the number of cells, the median difference, the quartiles, the share of cells at zero (a difference smaller than 1e-6 % in size), and the share more than 5% away from zero.
+**Summaries.** Dendrite metrics are grouped by dendrite strategy. Axon metrics are grouped by axon strategy, leaving out cells with axon strategy `none` and cells with no axon points at v1926. There are 67 of the latter, and 37 of them have another strategy, so they would show as a false zero. For each metric and group: the number of cells, the median difference, the quartiles, the share of cells at zero (a difference smaller than 1e-6 % in size), and the share more than 5% away from zero.
 
-**Same object check.** Each cell's result records the distance between its two soma points and the number of points in each skeleton. Phase 0 looks at both. A v117 root that is only a fragment around the nucleus has a very small skeleton and no soma shift. If some cells' v117 root is plainly a different object or a fragment, the spec gains a rule to leave them out before Phase 1 starts.
+**Same object check.** Both skeletons of a cell are rooted at the same nucleus position, so the distance between the two soma points is zero for every cell and shows nothing. The check is the skeleton itself. A v117 skeleton with no soma point is a fragment, and its cell is not measured (§3.2). Phase 0 found nine, all single points. Nothing sits between them and whole skeletons: the next smallest v117 skeleton has 204 points and a soma.
 
 ## 7. Validation
 
@@ -206,6 +223,8 @@ Tier numbers continue from v1.
   - `n_tips == n_bifurcations + n_stems`
   - `n_branches == 2 * n_bifurcations + n_stems`
 - When the soma is a single point: dendrite total length plus axon total length equals the sum of all segments.
+- Carried labels, on hand-built whole, merged and cut versions of one cell with every v117 point coded dendrite: a kept point takes v1926's code, and a wrongly attached piece takes the code of the branch it hangs from.
+- On Cal's machine: over the cells the service codes at both versions, the carried codes match the service's v117 codes at 99.5% of matched points, within 0.1 of a percentage point.
 - All v1 tests pass unedited. On Cal's machine, `dendrometer run` writes the same v1 metrics table as before the change.
 - The reference table below. Lengths must match within 0.1 µm. Tip counts must match exactly.
 
@@ -228,14 +247,14 @@ Checked by hand on 2026-12-11, with a throwaway script that measured straight fr
 
 Three more checked cells have the same root id at both versions: nuclei 581967, 582056 and 559081.
 
-These values are at skeleton version 4. Phase 0 reproduced all twelve rows with that version named.
+These values are at skeleton version 4. Phase 0 reproduced all twelve rows with that version named. The v117 rows use the service's own codes, because this table tests the metrics. The comparison uses carried labels (§5).
 
 **Tier 7 — Comparison.**
 
 - Hand-built whole, merged and cut versions of one cell, with known answers. Merged against whole gives removed length equal to the glued-on piece and no added length. Cut against whole gives the reverse.
 - Every same-id cell has a difference of exactly zero on every metric.
 - Nucleus 269247, which has two root ids and the same points, edges and compartments at both (only radius differs), has zero difference, zero added length and zero removed length.
-- The cohort counts in §3.2.
+- The cohort counts in §3.2. On Cal's machine: 2,158 cells measured and 9 not measured.
 
 ## 8. Architecture and interfaces
 
@@ -251,7 +270,7 @@ fetch ─► cohort + skeleton cache ─► skeleton_to_morphology ─► metric
 src/dendrometer/
 ├── skeleton.py      skeleton → Morphology; write SWC (pure)
 ├── metrics.py       gains the compartment argument
-├── compare.py       two versions of a cell → differences; group summaries (pure)
+├── compare.py       two versions of a cell → carried labels, differences; group summaries (pure)
 ├── microns.py       per-cell run: read cache, write results
 └── cli.py           gains `dendrometer microns`
 scripts/fetch_microns.py    cohort table and skeleton cache; the only file that imports caveclient
@@ -263,7 +282,7 @@ results/microns/            written by `dendrometer microns` (gitignored)
 **Per-cell run**
 
 - One function per cell, `run_cell(nucleus_id, fetch)`. `fetch` is passed in, so tests run on hand-built cells and the real run reads the cache.
-- One result file per cell, with status `ok` or `failed`. A failed cell writes its error into its own file and the run carries on. Every run recomputes every cell from the cache. Only the fetch skips what it already has.
+- One result file per cell, with status `ok`, `not_measured` or `failed`. A cell whose v117 skeleton has no soma point is `not_measured`. A failed cell writes its error into its own file and the run carries on. Every run recomputes every cell from the cache. Only the fetch skips what it already has.
 - Result files are written to a temporary name and then renamed, so a crash never leaves a half-written file that looks finished.
 
 **Dependencies.** `scripts/fetch_microns.py` declares its own dependencies in an inline script header (`caveclient==8.3.0` and `cloud-volume==12.16.2`) and runs in its own environment. caveclient needs cloud-volume to fetch a skeleton and does not install it itself. Its lockfile, `scripts/fetch_microns.py.lock`, is committed. The project's `pyproject.toml` and `uv.lock` do not change. The script imports nothing from `dendrometer`, and the core, the API and the image do not need `caveclient`.
@@ -304,7 +323,9 @@ Numbering continues from v1.
 | D16 | Differences are relative to v1926 | A v117 value can be zero (a cell with no axon yet); v1926 is the better-corrected state | Percent change from v117 |
 | D17 | Skeletons are cached once with a pinned skeleton version and checksums; the token stays on Cal's machine | Same reasons as D1; CI and the image can't hold a personal token | Live queries at run time; a token in CI |
 | D18 | `caveclient` and `cloud-volume` are dependencies of the fetch script only, declared in the script itself | caveclient needs pandas below 3 and the project needs pandas 3, and uv resolves a project's extras together with its own dependencies. Neither package is needed to compute or serve anything | A core that imports caveclient; an optional extra |
-| D19 | The matching distance is 0.5 µm | On five changed cells, unchanged points sat at exactly the same coordinates in both versions, and 0.5 µm gave the smallest total gap between added minus removed and net change, out of 0.001, 0.5, 1, 2 and 5 µm | Exact matching, which counts points that shifted beside an edit as both added and removed; larger distances, which miss the start of a new branch |
+| D19 | The matching distance is 0.5 µm | Across the 2,158 measured cells, the gap between added minus removed and net change is small at any distance up to 0.5 µm (a median of 2.5 µm per cell at 0.5 µm) and grows beyond it. Exact matching has a slightly smaller gap, but it counts a point that shifted beside an edit as both removed and added, which raises removed length by a median of 4% per cell | Exact matching; larger distances, which miss the start of a new branch |
+| D20 | v117 is measured with v1926's compartment codes, carried over by position | The service gives no axon codes for 1,016 v117 skeletons and codes everything in them as dendrite. With its codes, the 945 of those cells that have an axon at v1926 showed a median of 14% more dendrite at v117 than at v1926. Where it codes both versions, its v117 codes agree with the carried ones at 99.50% of matched points | Each version's own codes; comparing by compartment only where both versions are coded |
+| D21 | A cell whose v117 skeleton has no soma point is counted, not measured | Nine v117 skeletons are a single point, with nothing to measure from | Reporting a fragment as a cell that was 100% short |
 
 ## 10. Phases
 
@@ -323,7 +344,7 @@ A phase is done when its exit criteria pass. Anything else noticed along the way
 
 **Phase 1 — Core**
 
-- `skeleton.py`, the `compartment` argument, the per-cell run with safe writes.
+- `skeleton.py`, the `compartment` argument, carried labels, the per-cell run with safe writes.
 - *Exit:* Tiers 5 and 6 pass; v1 tests pass unedited; CI green.
 
 **Phase 2 — Comparison and release**
@@ -335,7 +356,7 @@ A phase is done when its exit criteria pass. Anything else noticed along the way
 
 If time runs short, drop in this order:
 
-1. Added and removed length. The viewer then colors by version.
+1. The report of added and removed length. Matching itself stays, because carried labels need it. The viewer then colors by version.
 2. The 3D view on the Proofreading page. The API still serves morphologies.
 3. The summary chart. The API still serves the summaries.
 
@@ -354,5 +375,6 @@ Never cut: Tiers 5 to 7, the cohort count tests, the cache and manifest, v1's te
 - The cohort is cells that MICrONS chose to correct. It is not a random sample of the dataset.
 - Leaving out cells joined to others at v117 removes the worst starting points, so the differences reported are on the low side.
 - Many axons leave the imaged volume, so axon metrics describe the reconstruction more than the whole cell.
-- Compartment labels come from the skeleton service and are taken as given.
+- Compartment codes come from the skeleton service's v1926 skeletons and are carried over to v117 by position. A piece that was wrongly attached at v117 belongs to neither compartment of the cell. It is counted with the one it hung from.
+- Nine cells whose v117 skeleton is a single point are left out.
 - Added and removed length depend on the matching distance, because points beside an edit can shift slightly. On the cells checked, moving it between an exact match and 2 µm changed them by tens of µm per cell, or by up to about 5% where the lengths were in the thousands. A small value is not evidence of an edit.
