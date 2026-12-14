@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 SOMA = 1
+AXON = 2
 DENDRITE = 3
 
 
@@ -25,6 +26,7 @@ class IssueCode(StrEnum):
     UNKNOWN_TYPE = "UNKNOWN_TYPE"
     MULTIFURCATION = "MULTIFURCATION"
     DUPLICATE_POINT = "DUPLICATE_POINT"
+    DENDRITE_UNDER_AXON = "DENDRITE_UNDER_AXON"
 
 
 FATAL_CODES = frozenset({

@@ -35,6 +35,17 @@ def snapshot_dir() -> Path:
     return SNAPSHOT_DIR
 
 
+MICRONS_DIR = Path(__file__).parent.parent / "data" / "microns"
+
+
+@pytest.fixture(scope="session")
+def microns_cache() -> Path:
+    """data/microns, for the tests that open cached skeletons. They skip where the cache is absent."""
+    if not (MICRONS_DIR / "skeletons").is_dir():
+        pytest.skip("MICrONS skeletons not present (expected in CI)")
+    return MICRONS_DIR
+
+
 @pytest.fixture
 def fetch_microns(monkeypatch):
     """scripts/fetch_microns.py as a module, importable without the real caveclient."""

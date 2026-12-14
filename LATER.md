@@ -5,3 +5,5 @@
 - The viewer's subregion list is hardcoded in viewer/src/browser.ts. Serve it from the API if the snapshot's labels change.
 - Load the 3D view lazily (React.lazy) so the neuron list appears before the 1.9 MB Plotly bundle.
 - Branch counts on MICrONS cells lean on v1's rule for three or more children, which has no outside reference. Say so in the README if those metrics are headlined.
+- skeleton_to_morphology doesn't refuse a skeleton with a loop (more edges than points − 1). The cache has none, per the Phase 0 survey.
+- Branch counts on MICrONS cells lean on v1's rule for three or more children, which has no outside reference. 88% of v117 and 78% of v1926 skeletons have at least one such point (median 4 and 2). Say so in the README if those metrics are headlined.
