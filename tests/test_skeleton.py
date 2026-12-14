@@ -1,7 +1,7 @@
 """Tier 5: MICrONS skeleton → Morphology (SPEC_V2 §4, §7).
 
-The hand-built skeletons run everywhere. The last two tests open the cache, so
-they run on Cal's machine and skip elsewhere.
+The hand-built skeletons and the reference cell, which is a committed fixture, run
+everywhere. The last test opens the cache, so it runs on Cal's machine and skips elsewhere.
 """
 
 import csv
@@ -10,12 +10,14 @@ from dataclasses import asdict
 
 import numpy as np
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
+from hypothesis.extra.numpy import arrays
 
 from dendrometer.metrics import compute_metrics
 from dendrometer.schema import AXON, DENDRITE, SOMA, IssueCode, Metrics, Morphology
-from dendrometer.skeleton import compartment_issues, skeleton_to_morphology
+from dendrometer.skeleton import compartment_issues, skeleton_to_morphology, write_swc
+from dendrometer.swc import load_swc
 
 S, A, D = SOMA, AXON, DENDRITE
 
@@ -284,9 +286,97 @@ def test_any_scrambling_gives_back_the_same_tree(tree):
         assert name[m.parent_index[row]] == parent[name[row]]
 
 
-# --- On Cal's machine: the cache ---
+# --- write_swc ---
+
+
+def read_back(m: Morphology, folder) -> Morphology:
+    """Write a Morphology as SWC and load it with v1's loader."""
+    path = folder / f"{m.neuron_id}.swc"
+    write_swc(m, path)
+    result = load_swc(path)
+    assert result.morphology is not None, result.issues
+    return result.morphology
+
+
+def assert_same_morphology(got: Morphology, expected: Morphology) -> None:
+    assert np.array_equal(got.xyz, expected.xyz)  # exactly equal, not approximately
+    assert np.array_equal(got.radius, expected.radius)
+    assert np.array_equal(got.types, expected.types)
+    assert np.array_equal(got.parent_index, expected.parent_index)
+
+
+def test_write_swc_writes_one_row_per_point_with_ids_from_1(tmp_path):
+    m, _ = skeleton_to_morphology(y_tree(), "y")
+    write_swc(m, tmp_path / "y.swc")
+    assert (tmp_path / "y.swc").read_text() == """\
+# y
+# id type x y z radius parent
+1 1 0.0 0.0 0.0 0.1 -1
+2 3 10.0 0.0 0.0 0.1 1
+3 3 20.0 0.0 0.0 0.1 2
+4 3 23.0 4.0 0.0 0.1 3
+5 3 23.0 -4.0 0.0 0.1 3
+"""
+
+
+def test_a_written_file_reads_back_as_the_same_morphology(tmp_path):
+    sk = skeleton(AXON_POINTS, AXON_EDGES, Y_ROOT)
+    sk["vertices"] = sk["vertices"] + [723_456.789, 1_234_567.891, 912_345.678]  # awkward decimals
+    sk["radius"] = np.linspace(123.456, 4_567.891, 9)
+    m, _ = skeleton_to_morphology(sk, "cell")
+    back = read_back(m, tmp_path)
+    assert_same_morphology(back, m)
+    assert back.neuron_id == "cell"
+    assert compute_metrics(back) == compute_metrics(m)
+
+
+def test_a_missing_radius_is_written_as_zero(tmp_path):
+    sk = y_tree()
+    sk["radius"] = np.array([np.nan, 100.0, np.nan, 100.0, 100.0])
+    m, _ = skeleton_to_morphology(sk, "y")
+    back = read_back(m, tmp_path)  # v1's loader refuses a row holding NaN, so this also shows none was written
+    assert sorted(back.radius.tolist()) == [0.0, 0.0, 0.1, 0.1, 0.1]
+    assert np.array_equal(back.xyz, m.xyz)
+
+
+@given(
+    tree=scrambled_trees(),
+    offset=arrays(float, 3, elements=st.floats(-2e6, 2e6)),
+    jitter=st.floats(0, 1),
+)
+def test_any_tree_reads_back_exactly(tmp_path_factory, tree, offset, jitter):
+    sk, parent = tree
+    assume(len(parent) >= 2)  # v1's loader refuses a file with no dendrite points
+    sk["vertices"] = sk["vertices"] * (1 + jitter) + offset  # coordinates with many decimals
+    m, _ = skeleton_to_morphology(sk, "random")
+    assert_same_morphology(read_back(m, tmp_path_factory.mktemp("swc")), m)
+
+
+# --- A real cell: the committed fixtures ---
 
 REFERENCE_ROOT = "864691135572530981"  # nucleus 588983 at v1926 (SPEC_V2 §7, Tier 5)
+
+
+def test_reference_cell_converts_to_what_the_spec_says(fixture_skeleton):
+    sk = fixture_skeleton(REFERENCE_ROOT)
+    assert int(sk["root"]) == 7444  # the soma is the last row in the cache
+    m, issues = skeleton_to_morphology(sk, REFERENCE_ROOT)
+    assert len(m.parent_index) == 7445
+    assert m.types[0] == SOMA
+    assert m.xyz[0].tolist() == (sk["vertices"][7444] / 1000).tolist()
+    assert Counter(m.types.tolist()) == {SOMA: 1, AXON: 3962, DENDRITE: 3482}
+    assert total_length(m) == pytest.approx(14846.251, abs=0.001)
+    assert IssueCode.DENDRITE_UNDER_AXON not in {issue.code for issue in issues}
+
+
+def test_reference_cell_survives_a_trip_through_an_swc_file(fixture_skeleton, tmp_path):
+    m, _ = skeleton_to_morphology(fixture_skeleton(REFERENCE_ROOT), REFERENCE_ROOT)
+    back = read_back(m, tmp_path)
+    assert_same_morphology(back, m)
+    assert total_length(back) == total_length(m)
+
+
+# --- On Cal's machine: the cache ---
 
 
 def cached_skeleton(microns_cache, root_id: str) -> dict:
@@ -297,18 +387,6 @@ def cached_skeleton(microns_cache, root_id: str) -> dict:
 def read_rows(path) -> list[dict[str, str]]:
     with path.open(newline="") as f:
         return list(csv.DictReader(f))
-
-
-def test_reference_cell_converts_to_what_the_spec_says(microns_cache):
-    sk = cached_skeleton(microns_cache, REFERENCE_ROOT)
-    assert int(sk["root"]) == 7444  # the soma is the last row in the cache
-    m, issues = skeleton_to_morphology(sk, REFERENCE_ROOT)
-    assert len(m.parent_index) == 7445
-    assert m.types[0] == SOMA
-    assert m.xyz[0].tolist() == (sk["vertices"][7444] / 1000).tolist()
-    assert Counter(m.types.tolist()) == {SOMA: 1, AXON: 3962, DENDRITE: 3482}
-    assert total_length(m) == pytest.approx(14846.251, abs=0.001)
-    assert IssueCode.DENDRITE_UNDER_AXON not in {issue.code for issue in issues}
 
 
 def test_converter_matches_the_services_own_swc_on_twenty_cells(microns_cache):

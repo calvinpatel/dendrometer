@@ -1,7 +1,12 @@
-"""MICrONS skeleton → Morphology (SPEC_V2 §4). Pure: no reads, no writes."""
+"""MICrONS skeleton → Morphology, and Morphology → SWC file (SPEC_V2 §4).
+
+Nothing here reads a file, and `write_swc` is the only function that writes one.
+"""
 
 from collections.abc import Mapping
 from typing import Any
+
+from pathlib import Path
 
 import numpy as np
 
@@ -51,6 +56,21 @@ def skeleton_to_morphology(sk: Mapping[str, Any], neuron_id: str) -> tuple[Morph
         parent_index=parent_index,
     )
     return morphology, compartment_issues(morphology)
+
+
+def write_swc(m: Morphology, path: Path) -> None:
+    """Write a Morphology as an SWC file: one row per point, ids from 1 in row order.
+
+    Every number is written in full, so reading the file back gives the same coordinates.
+    A missing radius (NaN) is written as 0, because an SWC row can't hold NaN.
+    """
+    radius = np.where(np.isnan(m.radius), 0.0, m.radius)
+    lines = [f"# {m.neuron_id}", "# id type x y z radius parent"]
+    rows = zip(m.types.tolist(), m.xyz.tolist(), radius.tolist(), m.parent_index.tolist())
+    for row, (swc_type, (x, y, z), r, parent) in enumerate(rows):
+        parent_id = -1 if parent < 0 else parent + 1
+        lines.append(f"{row + 1} {swc_type} {x!r} {y!r} {z!r} {r!r} {parent_id}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def compartment_issues(m: Morphology) -> list[Issue]:

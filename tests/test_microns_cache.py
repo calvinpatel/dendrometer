@@ -16,6 +16,8 @@ import pytest
 
 MICRONS_DIR = Path(__file__).parent.parent / "data" / "microns"
 SKELETONS_DIR = MICRONS_DIR / "skeletons"
+FIXTURE_SKELETONS = MICRONS_DIR.parent / "fixtures" / "microns" / "skeletons"
+FIXTURE_NUCLEI = {269247, 269485, 324332, 517898, 588839, 588983}  # the six cells of SPEC_V2 §7's table
 TABLES = (
     "tables/nucleus_detection_v0_v117.csv",
     "tables/nucleus_detection_v0_v1926.csv",
@@ -166,3 +168,20 @@ def test_service_swcs_agree_with_the_cached_skeletons(cohort, skeletons_dir):
         types = Counter(int(row["type"]) for row in swc)
         assert types == Counter(compartment.tolist()), root_id
         assert swc_um == pytest.approx(cache_um, rel=1e-9), root_id
+
+
+def test_fixtures_are_both_skeletons_of_the_six_reference_cells(cohort):
+    wanted = {
+        f"{cell[column]}.npz"
+        for cell in cohort
+        if int(cell["nucleus_id"]) in FIXTURE_NUCLEI
+        for column in ("root_id_v117", "root_id_v1926")
+    }
+    assert len(wanted) == 12
+    assert {path.name for path in FIXTURE_SKELETONS.glob("*.npz")} == wanted
+
+
+def test_fixture_skeletons_are_unchanged_copies_of_the_cache(manifest):
+    # The manifest holds each cached skeleton's checksum, so a fixture can be checked without the cache.
+    for path in sorted(FIXTURE_SKELETONS.glob("*.npz")):
+        assert arrays_checksum(path) == manifest[f"skeletons/{path.name}"]["sha256"], path.name

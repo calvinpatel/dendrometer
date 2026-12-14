@@ -13,5 +13,6 @@ fetched from MICrONS, by root id, with checksums computed here.
   spanning multiple areas of mouse visual cortex. *Nature* 640, 435–447.
   https://doi.org/10.1038/s41586-025-08790-w
 
-The skeleton files and the source tables are not in this repository.
+The skeleton files and the source tables are not in this repository, apart
+from twelve skeletons kept as test fixtures in `data/fixtures/microns/`.
 `scripts/fetch_microns.py` downloads them with a free MICrONS access token.

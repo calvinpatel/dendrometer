@@ -7,6 +7,7 @@ A small set of real neuron reconstructions, committed so the tests have real fil
 - `standardized/`: 20 standardized SWC files from NeuroMorpho.Org, archive `Yang_XW`.
 - `measurements/`: NeuroMorpho.Org's own measurements of the same 20 files, as its API returns them.
 - `original/`: the original reconstruction files for neurons 154 and 318, downloaded by hand from NeuroMorpho.Org.
+- `microns/`: twelve MICrONS skeletons for v2, with their own README, license and citation.
 - `lab_values.csv`: eight published values for neurons 154 and 318, taken from the per-neuron table in the Yang Lab's analysis repository (`UCLA-Yang/Dendritome_analysis`). They are the reference for the exact check on the two original files.
 
 The SWC and measurement files are unmodified copies.
