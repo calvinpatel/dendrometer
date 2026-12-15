@@ -183,6 +183,7 @@ def carry_labels(old: Morphology, new: Morphology, distance_um: float = 0.5) -> 
 
 - A v117 point with a v1926 point of the same cell within the matching distance (§6) takes that point's code.
 - Any other v117 point takes the code of the nearest such point on its way to the soma. A wrongly attached piece therefore counts toward the compartment it hung from.
+- The soma code is never carried. A v117 point that would take it, because it hung straight from the soma or sits within the matching distance of the v1926 soma point, is coded dendrite. Pieces hanging straight from the soma are in 547 of the 2,158 measured cells, with a median of 14 µm.
 
 The service's own v117 codes are not used for the comparison. It gives no axon codes for 1,016 of the v117 skeletons and codes everything in them as dendrite, so "dendrite at v117" would mean a different thing in half the cells. Where the service codes both versions (1,146 cells), its v117 codes agree with the carried ones at 99.50% of matched points.
 
@@ -223,7 +224,7 @@ Tier numbers continue from v1.
   - `n_tips == n_bifurcations + n_stems`
   - `n_branches == 2 * n_bifurcations + n_stems`
 - When the soma is a single point: dendrite total length plus axon total length equals the sum of all segments.
-- Carried labels, on hand-built whole, merged and cut versions of one cell with every v117 point coded dendrite: a kept point takes v1926's code, and a wrongly attached piece takes the code of the branch it hangs from.
+- Carried labels, on hand-built whole, merged and cut versions of one cell with every v117 point coded dendrite: a kept point takes v1926's code, and a wrongly attached piece takes the code of the branch it hangs from, or dendrite when it hangs from the soma.
 - On Cal's machine: over the cells the service codes at both versions, the carried codes match the service's v117 codes at 99.5% of matched points, within 0.1 of a percentage point.
 - All v1 tests pass unedited. On Cal's machine, `dendrometer run` writes the same v1 metrics table as before the change.
 - The reference table below. Lengths must match within 0.1 µm. Tip counts must match exactly.
@@ -375,6 +376,6 @@ Never cut: Tiers 5 to 7, the cohort count tests, the cache and manifest, v1's te
 - The cohort is cells that MICrONS chose to correct. It is not a random sample of the dataset.
 - Leaving out cells joined to others at v117 removes the worst starting points, so the differences reported are on the low side.
 - Many axons leave the imaged volume, so axon metrics describe the reconstruction more than the whole cell.
-- Compartment codes come from the skeleton service's v1926 skeletons and are carried over to v117 by position. A piece that was wrongly attached at v117 belongs to neither compartment of the cell. It is counted with the one it hung from.
+- Compartment codes come from the skeleton service's v1926 skeletons and are carried over to v117 by position. A piece that was wrongly attached at v117 belongs to neither compartment of the cell. It is counted with the one it hung from, or as dendrite when it hung from the soma.
 - Nine cells whose v117 skeleton is a single point are left out.
 - Added and removed length depend on the matching distance, because points beside an edit can shift slightly. On the cells checked, moving it between an exact match and 2 µm changed them by tens of µm per cell, or by up to about 5% where the lengths were in the thousands. A small value is not evidence of an edit.
