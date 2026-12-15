@@ -11,13 +11,17 @@ import numpy as np
 
 from dendrometer.compare import carry_labels
 from dendrometer.metrics import compute_metrics
-from dendrometer.schema import AXON, DENDRITE, SOMA, CohortCell, Morphology
+from dendrometer.schema import AXON, DENDRITE, SOMA, CohortCell, Metrics, Morphology
 from dendrometer.skeleton import compartment_issues, skeleton_to_morphology
+from dendrometer.compare import added_length, carry_labels, metric_differences, removed_length
 
 # A fetch takes a root id and returns that skeleton's arrays. Passing it in keeps run_cell free of file reads.
 Fetch = Callable[[str], Mapping[str, Any]]
 
 NO_SOMA = "the v117 skeleton has no soma point"
+
+# The compartments every cell is measured in, by the name they have in a result file.
+COMPARTMENTS = {"dendrite": DENDRITE, "axon": AXON}
 
 
 def read_cohort(path: Path) -> list[CohortCell]:
@@ -69,9 +73,24 @@ def run_cell(cell: CohortCell, fetch: Fetch) -> dict[str, Any]:
         old, _ = skeleton_to_morphology(old_sk, cell.root_id_v117)
         new, new_issues = skeleton_to_morphology(fetch(cell.root_id_v1926), cell.root_id_v1926)
         carried = carry_labels(old, new)
+        old_metrics, new_metrics = _both_compartments(carried), _both_compartments(new)
+        added, removed = added_length(old, new), removed_length(old, new)
+        # Net change is v1926 minus v117, so it has the sign of added minus removed: positive when the cell grew.
+        net = sum(m.total_length for m in new_metrics.values()) - sum(m.total_length for m in old_metrics.values())
+        added_minus_removed = added["total"] - removed["total"]
         return head | {"status": "ok"} | ids | {
             "points": {"v117": len(old.parent_index), "v1926": len(new.parent_index)},
-            "metrics": {"v117": _both_compartments(carried), "v1926": _both_compartments(new)},
+            "metrics": {"v117": _as_dicts(old_metrics), "v1926": _as_dicts(new_metrics)},
+            "differences": {
+                name: metric_differences(old_metrics[name], new_metrics[name]) for name in COMPARTMENTS
+            },
+            "added_um": added,
+            "removed_um": removed,
+            "length_change_um": {
+                "net": net,
+                "added_minus_removed": added_minus_removed,
+                "gap": added_minus_removed - net,
+            },
             "issues": {
                 "v117": [asdict(issue) for issue in compartment_issues(carried)],
                 "v1926": [asdict(issue) for issue in new_issues],
@@ -108,8 +127,9 @@ def write_result(result: Mapping[str, Any], out_dir: Path) -> Path:
     return path
 
 
-def _both_compartments(m: Morphology) -> dict[str, dict[str, Any]]:
-    return {
-        "dendrite": asdict(compute_metrics(m, DENDRITE)),
-        "axon": asdict(compute_metrics(m, AXON)),
-    }
+def _both_compartments(m: Morphology) -> dict[str, Metrics]:
+    return {name: compute_metrics(m, code) for name, code in COMPARTMENTS.items()}
+
+
+def _as_dicts(metrics: Mapping[str, Metrics]) -> dict[str, dict[str, Any]]:
+    return {name: asdict(found) for name, found in metrics.items()}
