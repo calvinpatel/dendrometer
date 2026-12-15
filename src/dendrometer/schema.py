@@ -102,3 +102,18 @@ class Comparison:
     p_value: float
     p_adjusted: float       # Bonferroni: p × number of features tested, capped at 1
     significant: bool            # p_adjusted < 0.05
+
+
+@dataclass(frozen=True)
+class GroupSummary:
+    """The differences on one metric across one group of cells (SPEC_V2 §6). Differences are in percent."""
+    compartment: str                     # "dendrite" or "axon"
+    strategy: str                        # how that compartment was corrected, e.g. "dendrite_extended"
+    metric: str
+    n_cells: int                         # cells with a difference
+    n_undefined: int                     # cells left out because their difference is undefined
+    median: float | None            # None when no cell has a difference
+    q1: float | None                # the quartiles: a quarter of the cells are below q1, a quarter above q3
+    q3: float | None
+    share_zero: float | None        # share of cells, 0 to 1, with a difference under 1e-6 % in size
+    share_beyond_5: float | None    # share of cells, 0 to 1, more than 5 % away from zero

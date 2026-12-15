@@ -8,3 +8,4 @@
 - Branch counts on MICrONS cells lean on v1's rule for three or more children, which has no outside reference. 88% of v117 and 78% of v1926 skeletons have at least one such point (median 4 and 2). Say so in the README if those metrics are headlined.
 - Carried labels put a dendrite point under an axon point in 84 v117 cells (111 points), and each counts as an extra dendrite stem. Each cell's result carries the warning. Say so in the README if stem counts are headlined.
 - Removed "dendrite" length can be foreign axon: nucleus 309170 lost 15,740 µm the service coded axon at v117, counted as dendrite because of where it hung. A README example for the §12 limit on carried labels.
+- Dendrite counts run higher at v117 (median +12.5% tips, +14% bifurcations) while length is near zero. README: lead with length, and explain the counts as glued-on pieces counted with the dendrite they hung from.

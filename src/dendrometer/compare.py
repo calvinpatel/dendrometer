@@ -1,13 +1,17 @@
-"""Two versions of one cell (SPEC_V2 §5, §6). Pure: no reads, no writes."""
+"""Two versions of one cell, and the cohort summarized by group (SPEC_V2 §5, §6). Pure: no reads, no writes."""
 
 import numpy as np
 from scipy.spatial import cKDTree
 
-from dataclasses import asdict
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict, fields
+from typing import Any
 
-from dendrometer.schema import AXON, DENDRITE, SOMA, Metrics, Morphology
+from dendrometer.schema import AXON, DENDRITE, SOMA, GroupSummary, Metrics, Morphology
 
 MATCHING_DISTANCE_UM = 0.5
+ZERO_UNDER_PERCENT = 1e-6  # a difference smaller than this counts as zero
+FAR_OVER_PERCENT = 5.0     # a difference larger than this, either way, counts as far from zero
 
 
 def nearest(from_xyz: np.ndarray, to_xyz: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -89,3 +93,58 @@ def _length_by_compartment(m: Morphology, chosen: np.ndarray) -> dict[str, float
         "dendrite": float(segment[chosen & (m.types == DENDRITE)].sum()),
         "axon": float(segment[chosen & (m.types == AXON)].sum()),
     }
+
+
+def summarize(compartment: str, strategy: str, metric: str, differences: Iterable[float | None]) -> GroupSummary:
+    """One group's differences on one metric, summarized. Undefined differences are left out and counted."""
+    found = list(differences)
+    values = np.array([d for d in found if d is not None], dtype=float)
+    n_undefined = len(found) - len(values)
+    if len(values) == 0:
+        return GroupSummary(compartment, strategy, metric, 0, n_undefined, None, None, None, None, None)
+
+    q1, median, q3 = np.percentile(values, [25, 50, 75])
+    size = np.abs(values)
+    return GroupSummary(
+        compartment, strategy, metric,
+        n_cells=len(values),
+        n_undefined=n_undefined,
+        median=float(median),
+        q1=float(q1),
+        q3=float(q3),
+        share_zero=float((size < ZERO_UNDER_PERCENT).mean()),
+        share_beyond_5=float((size > FAR_OVER_PERCENT).mean()),
+    )  # fmt: skip
+
+
+def summary_cells(results: Iterable[Mapping[str, Any]], compartment: str) -> list[Mapping[str, Any]]:
+    """The measured cells that one compartment's summaries cover (SPEC_V2 §6).
+
+    Dendrite: every measured cell. Axon: leaves out cells with axon strategy `none`, and cells
+    with no axon at v1926, which would show as a difference of zero.
+    """
+    measured = [r for r in results if r["status"] == "ok"]
+    if compartment != "axon":
+        return measured
+    # A compartment with any points has at least one tip, so no tips means no axon points.
+    return [r for r in measured if r["strategy_axon"] != "none" and r["metrics"]["v1926"]["axon"]["n_tips"] > 0]
+
+
+def group_summaries(results: Iterable[Mapping[str, Any]]) -> list[GroupSummary]:
+    """Every metric summarized by group, from the per-cell results (SPEC_V2 §6).
+
+    Dendrite metrics are grouped by dendrite strategy, and axon metrics by axon strategy.
+    One row per compartment, strategy and metric, with strategies in alphabetical order.
+    """
+    results = list(results)
+    metric_names = [field.name for field in fields(Metrics)]
+    summaries = []
+    for compartment in ("dendrite", "axon"):
+        cells = summary_cells(results, compartment)
+        key = f"strategy_{compartment}"
+        for strategy in sorted({r[key] for r in cells}):
+            group = [r for r in cells if r[key] == strategy]
+            for metric in metric_names:
+                differences = [r["differences"][compartment][metric] for r in group]
+                summaries.append(summarize(compartment, strategy, metric, differences))
+    return summaries
