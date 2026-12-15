@@ -246,3 +246,56 @@ button.link {
 .layout.expanded .morphology {
   height: max(20rem, calc(100vh - 15rem));
 }
+
+/* --- The Proofreading page --- */
+
+/* A cell's tables, each as wide as its numbers: side by side while there is room, stacked when there is not. */
+.cell-tables {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2.5rem;
+  align-items: start;
+  margin: 0.75rem 0;
+  overflow-x: auto; /* in a narrow window the wide table scrolls here, and the page itself does not */
+}
+
+.cell-tables table {
+  width: auto;
+}
+
+/* A number and its unit stay on one line, with slightly less padding so seven columns fit. */
+.cell-tables th,
+.cell-tables td {
+  padding-inline: 0.6rem;
+}
+
+.cell-tables .number {
+  white-space: nowrap;
+}
+
+/* The first column of a group of columns: a little air and a line, so "Dendrites" and "Axon" read as two blocks. */
+.group {
+  border-left: 1px solid var(--line);
+}
+
+th.group[colspan] {
+  text-align: center;
+}
+
+/* Root ids are 18 digits: small, and allowed to wrap. */
+.ids {
+  font-size: 0.8rem;
+  opacity: 0.7;
+  overflow-wrap: anywhere;
+}
+
+.note,
+.issues {
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+.issues {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}

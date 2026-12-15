@@ -3,9 +3,10 @@ import type { Neuron } from './api.ts'
 import MetricsPanel from './MetricsPanel.tsx'
 import MorphologyView from './MorphologyView.tsx'
 import NeuronBrowser from './NeuronBrowser.tsx'
+import Proofreading from './Proofreading.tsx'
 import Summary from './Summary.tsx'
 
-type View = 'neurons' | 'summary'
+type View = 'neurons' | 'summary' | 'proofreading'
 
 function App() {
   // The selected neuron lives here, in the parent, because both halves of the page need it.
@@ -23,6 +24,9 @@ function App() {
           </button>
           <button type="button" aria-pressed={view === 'summary'} onClick={() => setView('summary')}>
             D1 vs. D2
+          </button>
+          <button type="button" aria-pressed={view === 'proofreading'} onClick={() => setView('proofreading')}>
+            Proofreading
           </button>
         </nav>
       </header>
@@ -54,6 +58,11 @@ function App() {
       </div>
 
       {view === 'summary' && <Summary />}
+
+      {/* Hidden, not removed, like the neurons: the list keeps its page and filters. */}
+      <div hidden={view !== 'proofreading'}>
+        <Proofreading />
+      </div>
     </main>
   )
 }

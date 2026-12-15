@@ -81,14 +81,98 @@ export interface NeuronFilters {
   offset?: number
 }
 
-/** The URL for one page of neurons. Filters that are missing or empty are left out. */
-export function neuronsUrl(filters: NeuronFilters = {}): string {
+// --- MICrONS: the same cell at two public releases (SPEC_V2 §8) ---
+
+export type DendriteStrategy = 'dendrite_extended' | 'dendrite_clean'
+export type AxonStrategy = 'axon_partially_extended' | 'axon_fully_extended' | 'axon_interareal' | 'none'
+export type Compartment = 'dendrite' | 'axon'
+export type Release = 'v117' | 'v1926' // v117 is the first public release; v1926 is the reference
+
+export interface MetricValues {
+  total_length: number           // µm
+  n_stems: number
+  n_bifurcations: number
+  n_tips: number
+  n_branches: number
+  max_branch_order: number
+  max_path_distance: number      // µm
+  max_euclidean_distance: number // µm
+}
+
+export type MetricName = keyof MetricValues
+
+/** (v117 − v1926) / v1926 × 100 for each metric. null where the v1926 value is zero and the v117 value is not. */
+export type MetricDifferences = Record<MetricName, number | null>
+
+/** A cohort cell as GET /microns/cells lists it. The last three are null unless the cell was measured. */
+export interface Cell {
+  nucleus_id: number
+  status: 'ok' | 'not_measured' | 'failed'
+  root_id_v117: string // strings on purpose: 18 digits is more than a JavaScript number holds
+  root_id_v1926: string
+  same_id: boolean
+  strategy_dendrite: string
+  strategy_axon: string
+  has_morphology: boolean // true when the server holds both skeletons, so the cell can be drawn
+  points: Record<Release, number> | null
+  metrics: Record<Release, Record<Compartment, MetricValues>> | null
+  differences: Record<Compartment, MetricDifferences> | null
+}
+
+export interface LengthByCompartment {
+  total: number // µm
+  dendrite: number
+  axon: number
+}
+
+export interface Issue {
+  code: string
+  detail: string
+}
+
+/** One cell as GET /microns/cells/{nucleus_id} answers: everything in the list, and what changed in length. */
+export interface CellDetail extends Cell {
+  added_um: LengthByCompartment | null
+  removed_um: LengthByCompartment | null
+  length_change_um: { net: number; added_minus_removed: number; gap: number } | null // net is v1926 minus v117
+  issues: Record<Release, Issue[]> | null
+  reason: string | null // why a cell was not measured
+  error: string | null // what went wrong for a failed cell
+}
+
+export interface CellPage {
+  total: number // cells matching the filters, across all pages
+  limit: number
+  offset: number
+  cells: Cell[]
+}
+
+export interface CellFilters {
+  strategy_dendrite?: DendriteStrategy
+  strategy_axon?: AxonStrategy
+  has_morphology?: boolean
+  limit?: number
+  offset?: number
+}
+
+/** A path with its filters as a query string. Filters that are missing or empty are left out. */
+function withQuery(path: string, filters: object): string {
   const params = new URLSearchParams()
   for (const [name, value] of Object.entries(filters)) {
     if (value !== undefined && value !== '') params.set(name, String(value))
   }
   const query = params.toString()
-  return query ? `/neurons?${query}` : '/neurons'
+  return query ? `${path}?${query}` : path
+}
+
+/** The URL for one page of neurons. Filters that are missing or empty are left out. */
+export function neuronsUrl(filters: NeuronFilters = {}): string {
+  return withQuery('/neurons', filters)
+}
+
+/** The URL for one page of MICrONS cells. */
+export function cellsUrl(filters: CellFilters = {}): string {
+  return withQuery('/microns/cells', filters)
 }
 
 /** GET a URL and read the body as JSON. `fetch` only rejects when no answer comes back, so a 404 or 500 is thrown here. */
@@ -116,4 +200,12 @@ export function fetchSholl(neuronId: string, stepUm: number): Promise<ShollProfi
 
 export function fetchValidation(): Promise<Validation> {
   return getJson<Validation>('/validation')
+}
+
+export function fetchCells(filters: CellFilters = {}): Promise<CellPage> {
+  return getJson<CellPage>(cellsUrl(filters))
+}
+
+export function fetchCell(nucleusId: number): Promise<CellDetail> {
+  return getJson<CellDetail>(`/microns/cells/${nucleusId}`)
 }

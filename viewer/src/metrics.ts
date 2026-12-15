@@ -7,8 +7,8 @@ export interface MetricRow {
   value: string
 }
 
-const micrometers = (value: number) => `${value.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} µm`
-const count = (value: number) => value.toLocaleString('en-US')
+export const micrometers = (value: number) => `${value.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} µm`
+export const count = (value: number) => value.toLocaleString('en-US')
 
 /** What each metric is called on the page, keyed by its name in the API. In the spec's order (SPEC §4). */
 export const METRIC_LABELS: Record<string, string> = {

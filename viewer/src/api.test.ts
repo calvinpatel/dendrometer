@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchHealth, fetchNeurons, neuronsUrl, fetchMorphology, fetchSholl, fetchValidation } from './api.ts'
+import { cellsUrl, fetchCell, fetchCells, fetchHealth, fetchNeurons, neuronsUrl, fetchMorphology, fetchSholl, fetchValidation } from './api.ts'
 
 /** Replace the browser's `fetch` with one that always gives this answer, and return it so calls can be inspected. */
 function stubFetch(status: number, body: unknown) {
@@ -94,5 +94,52 @@ describe('fetchValidation', () => {
     const fake = stubFetch(200, report)
     await expect(fetchValidation()).resolves.toEqual(report)
     expect(fake).toHaveBeenCalledExactlyOnceWith('/validation')
+  })
+})
+
+describe('cellsUrl', () => {
+  it('has no query string without filters', () => {
+    expect(cellsUrl()).toBe('/microns/cells')
+  })
+
+  it('names each filter the way the API does', () => {
+    expect(cellsUrl({ strategy_dendrite: 'dendrite_clean', strategy_axon: 'none', limit: 25, offset: 50 })).toBe(
+      '/microns/cells?strategy_dendrite=dendrite_clean&strategy_axon=none&limit=25&offset=50',
+    )
+  })
+
+  it('sends has_morphology when it is set, true or false, and leaves it out when it is not', () => {
+    expect(cellsUrl({ has_morphology: true })).toBe('/microns/cells?has_morphology=true')
+    expect(cellsUrl({ has_morphology: false })).toBe('/microns/cells?has_morphology=false')
+    expect(cellsUrl({ has_morphology: undefined, offset: 0 })).toBe('/microns/cells?offset=0')
+  })
+})
+
+describe('fetchCells', () => {
+  it('asks for the filtered page and returns the body', async () => {
+    const page = { total: 0, limit: 25, offset: 0, cells: [] }
+    const fake = stubFetch(200, page)
+    await expect(fetchCells({ strategy_axon: 'axon_interareal', limit: 25 })).resolves.toEqual(page)
+    expect(fake).toHaveBeenCalledExactlyOnceWith('/microns/cells?strategy_axon=axon_interareal&limit=25')
+  })
+
+  it('throws where the server has no MICrONS results', async () => {
+    stubFetch(404, { detail: 'no MICrONS results here' })
+    await expect(fetchCells()).rejects.toThrow('/microns/cells answered 404')
+  })
+})
+
+describe('fetchCell', () => {
+  it('asks for one cell by its nucleus id', async () => {
+    const cell = { nucleus_id: 588983, status: 'ok', root_id_v117: '864691135337845734' }
+    const fake = stubFetch(200, cell)
+    await expect(fetchCell(588983)).resolves.toEqual(cell)
+    expect(fake).toHaveBeenCalledExactlyOnceWith('/microns/cells/588983')
+  })
+
+  it('keeps a root id as text, with every digit', async () => {
+    stubFetch(200, { nucleus_id: 588983, root_id_v117: '864691135337845734' })
+    // As a number, 864691135337845734 would come back as 864691135337845760.
+    expect((await fetchCell(588983)).root_id_v117).toBe('864691135337845734')
   })
 })

@@ -10,7 +10,7 @@ export default defineConfig({
     // The dev server answers for the page and forwards the API's paths, so the browser
     // only ever talks to one origin and the API needs no CORS.
     proxy: {
-      '^/(health|neurons|validation|analyze)': API,
+      '^/(health|neurons|validation|analyze|microns)': API,
     },
   },
   test: {
