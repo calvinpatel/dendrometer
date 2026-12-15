@@ -140,6 +140,22 @@ export interface CellDetail extends Cell {
   error: string | null // what went wrong for a failed cell
 }
 
+/**
+ * One release of a cell as parallel lists, like Morphology: entry i of each list describes point i, and point 0 is the soma.
+ * Coordinates are in the dataset's own frame, so the two releases of a cell line up without shifting either.
+ */
+export interface CellMorphology {
+  nucleus_id: number
+  version: 117 | 1926
+  root_id: string
+  x: number[] // µm
+  y: number[]
+  z: number[]
+  type: number[] // 1 soma, 2 axon, 3 dendrite; at v117 these are v1926's codes carried over
+  parent: number[] // position of each point's parent in these lists; -1 for the soma
+  matched: boolean[] // true where the other release has a point within 0.5 µm; false is removed at v117, added at v1926
+}
+
 export interface CellPage {
   total: number // cells matching the filters, across all pages
   limit: number
@@ -208,4 +224,8 @@ export function fetchCells(filters: CellFilters = {}): Promise<CellPage> {
 
 export function fetchCell(nucleusId: number): Promise<CellDetail> {
   return getJson<CellDetail>(`/microns/cells/${nucleusId}`)
+}
+
+export function fetchCellMorphology(nucleusId: number, version: 117 | 1926): Promise<CellMorphology> {
+  return getJson<CellMorphology>(`/microns/cells/${nucleusId}/morphology?version=${version}`)
 }

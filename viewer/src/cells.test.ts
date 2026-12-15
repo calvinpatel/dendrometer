@@ -89,6 +89,10 @@ describe('strategyLabel', () => {
 })
 
 describe('withCellFilter', () => {
+  it('opens on the first page of the whole cohort, with no filter on', () => {
+    expect(FIRST_CELL_PAGE).toEqual({ limit: CELL_PAGE_SIZE, offset: 0 })
+  })
+
   it('adds a filter and keeps the others', () => {
     const clean = withCellFilter(FIRST_CELL_PAGE, { strategy_dendrite: 'dendrite_clean' })
     expect(clean).toEqual({ limit: CELL_PAGE_SIZE, offset: 0, strategy_dendrite: 'dendrite_clean' })

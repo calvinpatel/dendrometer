@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cellsUrl, fetchCell, fetchCells, fetchHealth, fetchNeurons, neuronsUrl, fetchMorphology, fetchSholl, fetchValidation } from './api.ts'
+import { cellsUrl, fetchCell, fetchCellMorphology, fetchCells, fetchHealth, fetchNeurons, neuronsUrl, fetchMorphology, fetchSholl, fetchValidation } from './api.ts'
 
 /** Replace the browser's `fetch` with one that always gives this answer, and return it so calls can be inspected. */
 function stubFetch(status: number, body: unknown) {
@@ -141,5 +141,19 @@ describe('fetchCell', () => {
     stubFetch(200, { nucleus_id: 588983, root_id_v117: '864691135337845734' })
     // As a number, 864691135337845734 would come back as 864691135337845760.
     expect((await fetchCell(588983)).root_id_v117).toBe('864691135337845734')
+  })
+})
+
+describe('fetchCellMorphology', () => {
+  it('asks for one release of one cell', async () => {
+    const points = { nucleus_id: 588983, version: 117, root_id: '864691135337845734', x: [0], y: [0], z: [0], type: [1], parent: [-1], matched: [true] }
+    const fake = stubFetch(200, points)
+    await expect(fetchCellMorphology(588983, 117)).resolves.toEqual(points)
+    expect(fake).toHaveBeenCalledExactlyOnceWith('/microns/cells/588983/morphology?version=117')
+  })
+
+  it('throws for a cell whose skeletons are not on the server', async () => {
+    stubFetch(404, { detail: 'the skeletons of nucleus 106221 are not in this image' })
+    await expect(fetchCellMorphology(106221, 1926)).rejects.toThrow('/microns/cells/106221/morphology?version=1926 answered 404')
   })
 })

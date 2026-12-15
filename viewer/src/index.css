@@ -299,3 +299,19 @@ th.group[colspan] {
   margin: 0.25rem 0;
   padding-left: 1.25rem;
 }
+
+/* The two halves of a cell's panel: its 3D view and its numbers. */
+.switch {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.switch button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* The cell's 3D view takes what is left of the window under the panel's heading. */
+.cell-view {
+  height: clamp(20rem, calc(100vh - 16rem), 60rem);
+}

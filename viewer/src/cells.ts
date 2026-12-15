@@ -17,7 +17,7 @@ export function strategyLabel(strategy: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** What the browser asks for when it opens: no filters, first page. */
+/** What the browser asks for when it opens: no filters, first page. A filter is something the visitor turns on. */
 export const FIRST_CELL_PAGE: CellFilters = { limit: CELL_PAGE_SIZE, offset: 0 }
 
 type Filter = Pick<CellFilters, 'strategy_dendrite' | 'strategy_axon' | 'has_morphology'>

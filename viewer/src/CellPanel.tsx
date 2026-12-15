@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { fetchCell } from './api.ts'
 import type { Cell, CellDetail } from './api.ts'
 import { cellMetricRows, lengthRows, netChangeNote, rootNote, strategyLabel, unmeasuredNote } from './cells.ts'
+import CellView from './CellView.tsx'
 
 /** The eight metrics at both releases, dendrites beside axon. The numbers are already in the list's answer. */
 function MetricsTable({ cell }: { cell: Cell }) {
@@ -50,6 +51,9 @@ function CellPanel({ cell }: { cell: Cell }) {
   // The list's answer has the metrics. Added and removed length, the issues and the reasons come from the cell's own.
   const [detail, setDetail] = useState<CellDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Which half of the panel is showing. It is kept from one cell to the next, so a visitor can flip through cells in 3D.
+  const [wants3d, setWants3d] = useState(true)
+  const drawing = wants3d && cell.has_morphology
 
   useEffect(() => {
     let cancelled = false
@@ -75,6 +79,20 @@ function CellPanel({ cell }: { cell: Cell }) {
     <>
       <div className="detail-head">
         <h2>Nucleus {cell.nucleus_id}</h2>
+        <div className="switch">
+          <button
+            type="button"
+            aria-pressed={drawing}
+            disabled={!cell.has_morphology}
+            title={cell.has_morphology ? undefined : "This cell's skeletons are not on the server"}
+            onClick={() => setWants3d(true)}
+          >
+            3D view
+          </button>
+          <button type="button" aria-pressed={!drawing} onClick={() => setWants3d(false)}>
+            Numbers
+          </button>
+        </div>
       </div>
       <p>
         Dendrites: {strategyLabel(cell.strategy_dendrite).toLowerCase()} · Axon: {strategyLabel(cell.strategy_axon).toLowerCase()}
@@ -82,7 +100,18 @@ function CellPanel({ cell }: { cell: Cell }) {
       <p className="ids">{rootNote(cell)}</p>
       {error && <p role="alert">Can't load this cell ({error}).</p>}
 
-      {cell.status === 'ok' ? (
+      {/* Hidden, not removed, while the numbers show: the plot keeps its camera and what was hidden in its legend. */}
+      {cell.has_morphology && (
+        <div hidden={!drawing}>
+          <p className="note">
+            Both releases drawn as one cell. Gray is in both, blue was added by v1926, and red was in v117 and is gone. Click a
+            legend entry to hide it.
+          </p>
+          <CellView cell={cell} shown={drawing} />
+        </div>
+      )}
+
+      {drawing ? null : cell.status === 'ok' ? (
         <>
           <p className="note">
             v117 is the first public release and v1926 is the reference. A negative difference means the cell had less at v117.
