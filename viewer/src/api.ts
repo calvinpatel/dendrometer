@@ -66,12 +66,28 @@ export interface MetricComparison {
   same_significance: boolean
 }
 
+/** One check of Tiers 5 to 7: what it looked at, how it went, and the numbers it found. */
+export interface TierCheck {
+  name: string
+  status: 'passed' | 'failed' | 'skipped'
+  detail: string
+}
+
+export interface TierReport {
+  passed: boolean
+  checks: TierCheck[]
+}
+
 /** The parts of GET /validation the viewer reads. The reports hold more than is typed here. */
 export interface Validation {
   passed: boolean
   tier2: { passed: boolean; neurons: number }
   tier4a: { passed: boolean; values: number }
   tier4b: { passed: boolean; neurons: number; overall: MetricComparison[] }
+  // Tiers 5 to 7 are there only when the server has MICrONS results.
+  tier5?: TierReport
+  tier6?: TierReport
+  tier7?: TierReport
 }
 
 export interface NeuronFilters {
@@ -156,6 +172,27 @@ export interface CellMorphology {
   matched: boolean[] // true where the other release has a point within 0.5 µm; false is removed at v117, added at v1926
 }
 
+/** The differences on one metric across one group of cells, as GET /microns/summary lists them. Differences are in percent. */
+export interface GroupSummary {
+  compartment: Compartment
+  strategy: string
+  metric: MetricName
+  n_cells: number // cells with a difference
+  n_undefined: number
+  median: number | null // null when no cell has a difference
+  q1: number | null // a quarter of the cells are below q1, and a quarter above q3
+  q3: number | null
+  share_zero: number | null // 0 to 1
+  share_beyond_5: number | null
+}
+
+export interface CohortSummary {
+  cells: { cohort: number; measured: number; not_measured: number; failed: number }
+  axon_left_out: { strategy_none: number; no_axon_at_v1926: number }
+  length_change_um: { added_median: number | null; removed_median: number | null; gap_median_size: number | null }
+  groups: GroupSummary[]
+}
+
 export interface CellPage {
   total: number // cells matching the filters, across all pages
   limit: number
@@ -228,4 +265,8 @@ export function fetchCell(nucleusId: number): Promise<CellDetail> {
 
 export function fetchCellMorphology(nucleusId: number, version: 117 | 1926): Promise<CellMorphology> {
   return getJson<CellMorphology>(`/microns/cells/${nucleusId}/morphology?version=${version}`)
+}
+
+export function fetchCohortSummary(): Promise<CohortSummary> {
+  return getJson<CohortSummary>('/microns/summary')
 }

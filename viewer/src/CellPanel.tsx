@@ -47,7 +47,7 @@ function MetricsTable({ cell }: { cell: Cell }) {
   )
 }
 
-function CellPanel({ cell }: { cell: Cell }) {
+function CellPanel({ cell, onClose }: { cell: Cell; onClose: () => void }) {
   // The list's answer has the metrics. Added and removed length, the issues and the reasons come from the cell's own.
   const [detail, setDetail] = useState<CellDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -77,6 +77,9 @@ function CellPanel({ cell }: { cell: Cell }) {
 
   return (
     <>
+      <button type="button" className="link" onClick={onClose}>
+        ← The whole cohort
+      </button>
       <div className="detail-head">
         <h2>Nucleus {cell.nucleus_id}</h2>
         <div className="switch">

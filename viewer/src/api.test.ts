@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cellsUrl, fetchCell, fetchCellMorphology, fetchCells, fetchHealth, fetchNeurons, neuronsUrl, fetchMorphology, fetchSholl, fetchValidation } from './api.ts'
+import { cellsUrl, fetchCell, fetchCellMorphology, fetchCells, fetchCohortSummary, fetchHealth, fetchNeurons, neuronsUrl, fetchMorphology, fetchSholl, fetchValidation } from './api.ts'
 
 /** Replace the browser's `fetch` with one that always gives this answer, and return it so calls can be inspected. */
 function stubFetch(status: number, body: unknown) {
@@ -155,5 +155,14 @@ describe('fetchCellMorphology', () => {
   it('throws for a cell whose skeletons are not on the server', async () => {
     stubFetch(404, { detail: 'the skeletons of nucleus 106221 are not in this image' })
     await expect(fetchCellMorphology(106221, 1926)).rejects.toThrow('/microns/cells/106221/morphology?version=1926 answered 404')
+  })
+})
+
+describe('fetchCohortSummary', () => {
+  it('asks for the group summaries', async () => {
+    const summary = { cells: { cohort: 2167, measured: 2158, not_measured: 9, failed: 0 }, groups: [] }
+    const fake = stubFetch(200, summary)
+    await expect(fetchCohortSummary()).resolves.toEqual(summary)
+    expect(fake).toHaveBeenCalledExactlyOnceWith('/microns/summary')
   })
 })
