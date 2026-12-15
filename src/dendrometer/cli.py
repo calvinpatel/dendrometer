@@ -5,6 +5,7 @@
 
 import argparse
 import json
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
@@ -12,7 +13,8 @@ from typing import Any
 
 from dendrometer.analysis import compare_groups
 from dendrometer.metrics import compute_all
-from dendrometer.microns import cache_fetch, read_cohort, run_cohort, cohort_summary
+from dendrometer.microns import Fetch, cache_fetch, read_cohort, run_cohort, cohort_summary, tier_report
+from dendrometer.schema import CohortCell
 from dendrometer.reference import (
     LAB_COLUMNS,
     LAB_FEATURES,
@@ -70,23 +72,43 @@ def write_results(results: Mapping[str, Any], out_dir: Path) -> list[Path]:
     return written
 
 
-def build_microns_results(results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """What `dendrometer microns` writes beside the per-cell files, as {file name: JSON-ready content}."""
+def build_microns_results(
+    results: Sequence[Mapping[str, Any]], cells: Sequence[CohortCell], fetch: Fetch, cache_dir: Path
+) -> dict[str, Any]:
+    """What `dendrometer microns` writes beside the per-cell files, as {file name: JSON-ready content}.
+
+    The first two are made from the results alone. The tier report also reads the cache.
+    """
     return {
         "cells.json": list(results),  # the cohort table: every cell's result, in the order of cohort.csv
         "summary.json": cohort_summary(results),
+        "tiers.json": tier_report(results, cells, fetch, cache_dir / "service_swc"),
     }
+
+
+def tier_lines(name: str, tier: Mapping[str, Any]) -> list[str]:
+    """What the command prints for one tier of tiers.json: one line, plus one for each failed check."""
+    label = f"Tier {name.removeprefix('tier')}"
+    statuses = Counter(check["status"] for check in tier["checks"])
+    if not tier["passed"]:
+        failed = [check for check in tier["checks"] if check["status"] == "failed"]
+        return [f"{label:9s} FAILED"] + [f"          {check['name']}: {check['detail']}" for check in failed]
+    if not statuses["passed"]:
+        return [f"{label:9s} not run ({statuses['skipped']} checks skipped)"]
+    skipped = f", {statuses['skipped']} skipped" if statuses["skipped"] else ""
+    return [f"{label:9s} passed ({statuses['passed']} checks{skipped})"]
 
 
 def run_microns(cache_dir: Path, out_dir: Path) -> int:
     """`dendrometer microns`: measure every cohort cell at both releases, then write the cohort's tables.
 
-    Writes one result file per cell as it goes, then cells.json and summary.json.
-    Returns the exit code: 0 when no cell failed, 1 when one did.
+    Writes one result file per cell as it goes, then cells.json, summary.json and tiers.json.
+    Returns the exit code: 0 when no cell failed and no tier failed, 1 otherwise.
     """
     cells = read_cohort(cache_dir / "cohort.csv")
-    results = run_cohort(cells, cache_fetch(cache_dir / "skeletons"), out_dir / "cells")
-    tables = build_microns_results(results)
+    fetch = cache_fetch(cache_dir / "skeletons")
+    results = run_cohort(cells, fetch, out_dir / "cells")
+    tables = build_microns_results(results, cells, fetch, cache_dir)
     written = write_results(tables, out_dir)
 
     counts = tables["summary.json"]["cells"]
@@ -106,9 +128,12 @@ def run_microns(cache_dir: Path, out_dir: Path) -> int:
                 f"length    {group['strategy']}: {group['n_cells']} cells, median {group['median']:+.1f}% "
                 f"(quartiles {group['q1']:+.1f}% to {group['q3']:+.1f}%)"
             )
+    tiers = tables["tiers.json"]
+    for name, tier in tiers.items():
+        print("\n".join(tier_lines(name, tier)))
     print(f"wrote     {out_dir / 'cells'} ({len(results)} files)")
     print("wrote     " + ", ".join(str(path) for path in written))
-    return 0 if not failed else 1
+    return 0 if not failed and all(tier["passed"] for tier in tiers.values()) else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:

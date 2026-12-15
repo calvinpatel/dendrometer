@@ -1,6 +1,7 @@
 """`dendrometer microns` (SPEC_V2 §8): the command, on small caches built in a temporary folder.
 
-Also the two tables it writes beside the per-cell files: cells.json and summary.json (SPEC_V2 §6).
+Also the tables it writes beside the per-cell files: cells.json and summary.json (SPEC_V2 §6),
+and tiers.json (SPEC_V2 §7), whose checks are tested in tests/test_tiers.py.
 """
 
 import csv
@@ -12,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dendrometer import cli
+from dendrometer import cli, microns
 from dendrometer.compare import group_summaries
 from dendrometer.microns import cache_fetch, cohort_summary, read_cohort, run_cell, run_cohort
 from dendrometer.schema import AXON, DENDRITE, SOMA, CohortCell
@@ -298,3 +299,64 @@ def test_microns_summary_on_the_six_fixture_cells(tmp_path):
     ]  # fmt: skip
     assert summary["length_change_um"]["gap_median_size"] == pytest.approx(2.432, abs=0.001)
     assert len(json.loads((out / "cells.json").read_text())) == 6
+
+
+# --- The tier report: tiers.json ---
+
+
+def test_microns_writes_the_tier_report(mixed_cache, tmp_path, capsys):
+    out = tmp_path / "out"
+    cli.main(["microns", "--cache", str(mixed_cache), "--out", str(out)])
+    printed = capsys.readouterr().out
+    assert f"{out / 'summary.json'}, {out / 'tiers.json'}" in printed
+    tiers = json.loads((out / "tiers.json").read_text())
+    assert list(tiers) == ["tier5", "tier6", "tier7"]
+    # A hand-built cache holds none of the reference cells and is not the full cohort.
+    assert "Tier 5    not run (2 checks skipped)" in printed
+    assert "Tier 6    not run (2 checks skipped)" in printed
+    assert "Tier 7    not run (3 checks skipped)" in printed
+
+
+def test_skipped_checks_do_not_change_the_exit_code(tmp_path):
+    cache = make_cache(
+        tmp_path / "cache",
+        [(101, "864691130000000101", "864691130000000201")],
+        {"864691130000000101": SHORTER, "864691130000000201": WHOLE},
+    )
+    assert cli.main(["microns", "--cache", str(cache), "--out", str(tmp_path / "out")]) == 0
+
+
+def test_microns_runs_the_reference_checks_on_the_fixture_cells(tmp_path, capsys):
+    cache = make_fixture_cache(tmp_path / "cache")
+    out = tmp_path / "out"
+    assert cli.main(["microns", "--cache", str(cache), "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert "Tier 5    passed (1 checks, 1 skipped)" in printed
+    assert "Tier 6    passed (1 checks, 1 skipped)" in printed
+    assert "Tier 7    passed (1 checks, 2 skipped)" in printed
+    tiers = json.loads((out / "tiers.json").read_text())
+    assert all(tier["passed"] for tier in tiers.values())
+    assert tiers["tier6"]["checks"][0] == {"name": "reference table", "status": "passed", "detail": "12 of 12 rows match"}
+
+
+def test_microns_exits_1_and_says_which_check_failed(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(microns, "REFERENCE_CELL", microns.REFERENCE_CELL | {"points": 7446})
+    cache = make_fixture_cache(tmp_path / "cache")
+    assert cli.main(["microns", "--cache", str(cache), "--out", str(tmp_path / "out")]) == 1  # no cell failed, a tier did
+    printed = capsys.readouterr().out
+    assert "Tier 5    FAILED\n          reference cell 588983 at v1926: 7,445 points, soma at row 7444" in printed
+    assert "Tier 6    passed" in printed
+    assert json.loads((tmp_path / "out" / "tiers.json").read_text())["tier5"]["passed"] is False  # still written
+
+
+def test_a_tier_line_counts_its_checks():
+    passed = {"name": "a", "status": "passed", "detail": "fine"}
+    skipped = {"name": "b", "status": "skipped", "detail": "not here"}
+    failed = {"name": "c", "status": "failed", "detail": "3 of 4"}
+    assert cli.tier_lines("tier5", {"passed": True, "checks": [passed, passed]}) == ["Tier 5    passed (2 checks)"]
+    assert cli.tier_lines("tier6", {"passed": True, "checks": [passed, skipped]}) == ["Tier 6    passed (1 checks, 1 skipped)"]
+    assert cli.tier_lines("tier7", {"passed": True, "checks": [skipped]}) == ["Tier 7    not run (1 checks skipped)"]
+    assert cli.tier_lines("tier7", {"passed": False, "checks": [passed, failed, skipped]}) == [
+        "Tier 7    FAILED",
+        "          c: 3 of 4",
+    ]

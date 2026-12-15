@@ -1,4 +1,7 @@
-"""The per-cell MICrONS run (SPEC_V2 §8): read the cache, measure a cell at both releases, write its result."""
+"""The MICrONS run (SPEC_V2 §8): read the cache, measure each cell at both releases, write its result.
+
+Also, the two things made from every cell's result: the cohort summary (§6) and the Tier 5 to 7 report (§7).
+"""
 
 import csv
 import json
@@ -14,7 +17,14 @@ from dendrometer.metrics import compute_metrics
 from dendrometer.schema import AXON, DENDRITE, SOMA, CohortCell, Metrics, Morphology
 from dendrometer.skeleton import compartment_issues, skeleton_to_morphology
 from dendrometer.compare import (
-    added_length, carry_labels, group_summaries, metric_differences, removed_length, summary_cells
+    MATCHING_DISTANCE_UM,
+    added_length,
+    carry_labels,
+    group_summaries,
+    metric_differences,
+    nearest,
+    removed_length,
+    summary_cells,
 )
 
 # A fetch takes a root id and returns that skeleton's arrays. Passing it in keeps run_cell free of file reads.
@@ -24,6 +34,40 @@ NO_SOMA = "the v117 skeleton has no soma point"
 
 # The compartments every cell is measured in, by the name they have in a result file.
 COMPARTMENTS = {"dendrite": DENDRITE, "axon": AXON}
+
+COHORT_CELLS = 2167     # SPEC_V2 §3.2
+MEASURED_CELLS = 2158
+NOT_MEASURED_CELLS = 9
+SAME_ID_CELLS = 68
+TIER5_CELLS = 20
+CODED_AT_BOTH = 1146    # cells the service gives axon codes at both releases (SPEC_V2 §5)
+AGREEMENT_PERCENT = 99.5
+AGREEMENT_WITHIN = 0.1
+
+# Nucleus 588983 at v1926, as the cache holds it (Tier 5).
+REFERENCE_CELL = {
+    "nucleus_id": 588983, "root_id": "864691135572530981", "points": 7445, "soma_row": 7444,
+    "soma_points": 1, "axon_points": 3962, "dendrite_points": 3482, "total_um": 14846.251,
+}  # fmt: skip
+
+# SPEC_V2 §7's table: nucleus id, release, root id, points, dendrite µm, dendrite tips, axon µm, axon tips.
+# Checked by hand on 2026-12-11 with a script that used none of Dendrometer's code.
+# Each row is measured with that skeleton's own codes, not carried ones.
+REFERENCE_TABLE = [
+    (588983,  117, "864691135337845734",  7389, 7126.2, 64,  7603.0,  33),
+    (588983, 1926, "864691135572530981",  7445, 7243.2, 65,  7603.0,  33),
+    (517898,  117, "864691135341159877",  1534, 3269.2, 53,     0.0,   0),
+    (517898, 1926, "864691135686494647",  5044, 4350.4, 55,  6360.1,  46),
+    (324332,  117, "864691135431750898",  9138, 2735.6, 33, 14975.8, 245),
+    (324332, 1926, "864691135939998724", 17080, 3667.9, 35, 30283.7, 210),
+    (269485,  117, "864691135730415801", 11458, 2912.8, 30, 20045.7, 195),
+    (269485, 1926, "864691136195284556", 11653, 3075.1, 31, 20342.7, 197),
+    (269247,  117, "864691135584074360",  4738, 2858.1, 16,  6824.2,  53),
+    (269247, 1926, "864691135479404742",  4738, 2858.1, 16,  6824.2,  53),
+    (588839,  117, "864691135358985048",  8737, 5588.8, 39, 12154.3,  43),
+    (588839, 1926, "864691136210344892",  8805, 5756.2, 39, 12154.3,  43),
+]  # fmt: skip
+IDENTICAL_NUCLEUS = 269247  # two root ids, the same points, edges and codes (Tier 7)
 
 
 def read_cohort(path: Path) -> list[CohortCell]:
@@ -173,3 +217,210 @@ def _median(values: Iterable[float]) -> float | None:
     """The median, or None when there are no values: JSON has no NaN to stand for "nothing"."""
     values = list(values)
     return float(np.median(values)) if values else None
+
+
+def tier_report(
+    results: Sequence[Mapping[str, Any]], cells: Sequence[CohortCell], fetch: Fetch, service_swc_dir: Path
+) -> dict[str, Any]:
+    """Tiers 5 to 7 on real cells, JSON-ready: {"tier5": {"passed", "checks"}, "tier6": ..., "tier7": ...}.
+
+    Each check is {"name", "status", "detail"} with status "passed", "failed" or "skipped".
+    A tier passes when none of its checks failed. A check that raises has failed.
+    """
+    tiers = {
+        "tier5": [
+            _run("reference cell 588983 at v1926", _check_reference_cell, cells, fetch),
+            _run("converter against the service's own SWC", _check_service_swc, cells, fetch, service_swc_dir),
+        ],
+        "tier6": [
+            _run("reference table", _check_reference_table, cells, fetch),
+            _run("carried codes against the service's v117 codes", _check_label_agreement, cells, fetch),
+        ],
+        "tier7": [
+            _run("same-id cells have no difference", _check_same_id, results),
+            _run("nucleus 269247 has no difference and no change", _check_identical_cell, results),
+            _run("cohort counts", _check_counts, results),
+        ],
+    }
+    return {
+        name: {"passed": all(check["status"] != "failed" for check in checks), "checks": checks}
+        for name, checks in tiers.items()
+    }
+
+
+def tier5_cells(cells: Sequence[CohortCell]) -> list[CohortCell]:
+    """The cells Tier 5 compares with the service's own SWC: 20, evenly spaced through the cohort by nucleus id."""
+    ordered = sorted(cells, key=lambda cell: cell.nucleus_id)
+    return [ordered[i * (len(ordered) - 1) // (TIER5_CELLS - 1)] for i in range(TIER5_CELLS)]
+
+
+def label_agreement(cells: Iterable[CohortCell], fetch: Fetch) -> tuple[int, int, int]:
+    """How often carried codes equal the service's own v117 codes (SPEC_V2 §5).
+
+    Over the cells the service gives axon codes at both releases, and over their kept points.
+    Returns (cells, kept points, kept points whose two codes are the same).
+    """
+    n_cells = kept_points = same_code = 0
+    for cell in cells:
+        old_sk, new_sk = fetch(cell.root_id_v117), fetch(cell.root_id_v1926)
+        if not (np.asarray(old_sk["compartment"]) == AXON).any() or not (np.asarray(new_sk["compartment"]) == AXON).any():
+            continue  # checked before converting, which is the slow part
+        old, _ = skeleton_to_morphology(old_sk, cell.root_id_v117)
+        new, _ = skeleton_to_morphology(new_sk, cell.root_id_v1926)
+        distance, _ = nearest(old.xyz, new.xyz)
+        kept = distance <= MATCHING_DISTANCE_UM
+        n_cells += 1
+        kept_points += int(kept.sum())
+        same_code += int((carry_labels(old, new).types[kept] == old.types[kept]).sum())
+    return n_cells, kept_points, same_code
+
+
+def _run(name: str, check: Callable[..., tuple[bool | None, str]], *args: Any) -> dict[str, str]:
+    """Run one check. It returns (True, False or None for skipped, a detail). An error is a failed check."""
+    try:
+        passed, detail = check(*args)
+    except Exception as error:  # on purpose: a check that can't run has not passed
+        passed, detail = False, f"{type(error).__name__}: {error}"
+    status = "skipped" if passed is None else "passed" if passed else "failed"
+    return {"name": name, "status": status, "detail": detail}
+
+
+def _needs_full_cohort(n_cells: int) -> tuple[None, str] | None:
+    """The skip for a cohort-wide check on anything but the full cohort, or None on the full cohort."""
+    if n_cells == COHORT_CELLS:
+        return None
+    return None, f"needs the full cohort of {COHORT_CELLS:,} cells; this one has {n_cells:,}"
+
+
+def _total_length(m: Morphology) -> float:
+    return sum(found.total_length for found in _both_compartments(m).values())
+
+
+def _check_reference_cell(cells: Sequence[CohortCell], fetch: Fetch) -> tuple[bool | None, str]:
+    want = REFERENCE_CELL
+    cell = next((cell for cell in cells if cell.nucleus_id == want["nucleus_id"]), None)
+    if cell is None:
+        return None, f"nucleus {want['nucleus_id']} is not in this cohort"
+    sk = fetch(cell.root_id_v1926)
+    m, _ = skeleton_to_morphology(sk, cell.root_id_v1926)
+    codes = Counter(m.types.tolist())
+    found = {
+        "nucleus_id": cell.nucleus_id, "root_id": cell.root_id_v1926, "points": len(m.parent_index),
+        "soma_row": int(sk["root"]), "soma_points": codes[SOMA], "axon_points": codes[AXON],
+        "dendrite_points": codes[DENDRITE], "total_um": round(_total_length(m), 3),
+    }  # fmt: skip
+    detail = (
+        f"{found['points']:,} points, soma at row {found['soma_row']}, "
+        f"{found['soma_points']} / {found['axon_points']:,} / {found['dendrite_points']:,} soma / axon / dendrite, "
+        f"{found['total_um']:,.3f} µm"
+    )
+    return found == want, detail
+
+
+def _check_service_swc(cells: Sequence[CohortCell], fetch: Fetch, service_swc_dir: Path) -> tuple[bool | None, str]:
+    if skip := _needs_full_cohort(len(cells)):
+        return skip
+    if not service_swc_dir.is_dir():
+        return None, f"no service SWC files in {service_swc_dir}"
+    matching, largest, wrong = 0, 0.0, []
+    for cell in tier5_cells(cells):
+        root_id = cell.root_id_v1926
+        with (service_swc_dir / f"{root_id}.csv").open(newline="") as f:
+            swc = list(csv.DictReader(f))
+        # The service's SWC is in µm, with a parent id on each row. Its length is measured straight from those rows.
+        row_of = {row["id"]: i for i, row in enumerate(swc)}
+        xyz = np.array([[float(row[axis]) for axis in "xyz"] for row in swc])
+        child = [i for i, row in enumerate(swc) if row["parent"] != "-1"]
+        parent = [row_of[swc[i]["parent"]] for i in child]
+        swc_um = float(np.linalg.norm(xyz[child] - xyz[parent], axis=1).sum())
+
+        m, _ = skeleton_to_morphology(fetch(root_id), root_id)
+        relative = abs(_total_length(m) - swc_um) / swc_um
+        largest = max(largest, relative)
+        same_points = len(m.parent_index) == len(swc)
+        same_codes = Counter(m.types.tolist()) == Counter(int(row["type"]) for row in swc)
+        if same_points and same_codes and relative <= 1e-9:
+            matching += 1
+        else:
+            wrong.append(root_id)
+    detail = f"{matching} of {TIER5_CELLS} cells within 1e-9 of the service's total length; largest relative difference {largest:.1e}"
+    if wrong:
+        detail += f"; differs: {', '.join(wrong)}"
+    return matching == TIER5_CELLS, detail
+
+
+def _check_reference_table(cells: Sequence[CohortCell], fetch: Fetch) -> tuple[bool | None, str]:
+    by_nucleus = {cell.nucleus_id: cell for cell in cells}
+    rows = [row for row in REFERENCE_TABLE if row[0] in by_nucleus]
+    if not rows:
+        return None, "none of the reference cells are in this cohort"
+    wrong = []
+    for nucleus_id, release, root_id, points, dendrite_um, dendrite_tips, axon_um, axon_tips in rows:
+        cell = by_nucleus[nucleus_id]
+        cohort_root = cell.root_id_v117 if release == 117 else cell.root_id_v1926
+        m, _ = skeleton_to_morphology(fetch(cohort_root), cohort_root)
+        dendrite, axon = compute_metrics(m, DENDRITE), compute_metrics(m, AXON)
+        matches = (
+            cohort_root == root_id
+            and len(m.parent_index) == points
+            and abs(dendrite.total_length - dendrite_um) <= 0.1  # lengths within 0.1 µm
+            and abs(axon.total_length - axon_um) <= 0.1
+            and (dendrite.n_tips, axon.n_tips) == (dendrite_tips, axon_tips)  # tip counts exactly
+        )
+        if not matches:
+            wrong.append(f"{nucleus_id} at v{release}")
+    detail = f"{len(rows) - len(wrong)} of {len(rows)} rows match"
+    if len(rows) < len(REFERENCE_TABLE):
+        detail += f"; {len(REFERENCE_TABLE) - len(rows)} rows are not in this cohort"
+    if wrong:
+        detail += f"; differs: {', '.join(wrong)}"
+    return not wrong, detail
+
+
+def _check_label_agreement(cells: Sequence[CohortCell], fetch: Fetch) -> tuple[bool | None, str]:
+    if skip := _needs_full_cohort(len(cells)):
+        return skip
+    n_cells, kept_points, same_code = label_agreement(cells, fetch)
+    percent = 100 * same_code / kept_points
+    passed = n_cells == CODED_AT_BOTH and abs(percent - AGREEMENT_PERCENT) <= AGREEMENT_WITHIN
+    return passed, f"{n_cells:,} cells coded at both releases, {percent:.2f}% of {kept_points:,} kept points agree"
+
+
+def _no_change(result: Mapping[str, Any]) -> bool:
+    """True for a measured cell with every difference exactly zero and nothing added or removed."""
+    return (
+        result["status"] == "ok"
+        and all(value == 0 for part in result["differences"].values() for value in part.values())
+        and result["added_um"]["total"] == 0
+        and result["removed_um"]["total"] == 0
+    )
+
+
+def _check_same_id(results: Sequence[Mapping[str, Any]]) -> tuple[bool | None, str]:
+    if skip := _needs_full_cohort(len(results)):
+        return skip
+    same_id = [r for r in results if r["same_id"]]
+    unchanged = sum(_no_change(r) for r in same_id)
+    passed = len(same_id) == SAME_ID_CELLS and unchanged == len(same_id)
+    return passed, f"{unchanged} of {len(same_id)} same-id cells have every difference exactly zero"
+
+
+def _check_identical_cell(results: Sequence[Mapping[str, Any]]) -> tuple[bool | None, str]:
+    result = next((r for r in results if r["nucleus_id"] == IDENTICAL_NUCLEUS), None)
+    if result is None:
+        return None, f"nucleus {IDENTICAL_NUCLEUS} is not in this cohort"
+    passed = not result["same_id"] and _no_change(result)
+    return passed, "two root ids, zero difference on every metric, nothing added or removed" if passed else "it differs"
+
+
+def _check_counts(results: Sequence[Mapping[str, Any]]) -> tuple[bool | None, str]:
+    if skip := _needs_full_cohort(len(results)):
+        return skip
+    statuses = Counter(r["status"] for r in results)
+    same_id = sum(r["same_id"] for r in results)
+    found = (len(results), same_id, statuses["ok"], statuses["not_measured"], statuses["failed"])
+    detail = (
+        f"{found[0]:,} cells ({found[0] - same_id:,} with a changed root id, {same_id} with the same): "
+        f"{found[2]:,} measured, {found[3]} not measured, {found[4]} failed"
+    )
+    return found == (COHORT_CELLS, SAME_ID_CELLS, MEASURED_CELLS, NOT_MEASURED_CELLS, 0), detail
