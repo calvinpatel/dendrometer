@@ -1,7 +1,8 @@
 """Tier 6: compartment labels carried from v1926 to v117 (SPEC_V2 §5, §7).
+Tier 7: differences, and added and removed length (SPEC_V2 §6, §7).
 
 Hand-built whole, merged and cut versions of one cell, property tests, and the six
-fixture cells. The last test opens the cache, so it runs on Cal's machine and skips elsewhere.
+fixture cells. One Tier 6 test opens the cache, so it runs on Cal's machine and skips elsewhere.
 """
 
 import csv
@@ -11,9 +12,11 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from dendrometer.compare import carry_labels, nearest
+from dataclasses import fields
+
+from dendrometer.compare import added_length, carry_labels, difference, metric_differences, nearest, removed_length
 from dendrometer.metrics import compute_metrics
-from dendrometer.schema import AXON, DENDRITE, SOMA, Morphology
+from dendrometer.schema import AXON, DENDRITE, SOMA, Metrics, Morphology
 from dendrometer.skeleton import skeleton_to_morphology
 
 S, A, D = SOMA, AXON, DENDRITE
@@ -300,3 +303,160 @@ def test_carried_codes_agree_with_the_services_own_where_it_codes_both_versions(
         same_code += int((carry_labels(old, new).types[kept] == old.types[kept]).sum())
     assert cells == 1146
     assert 100 * same_code / kept_points == pytest.approx(99.5, abs=0.1)
+
+
+# ===================== Tier 7: differences, added and removed length (SPEC_V2 §6) =====================
+
+NOTHING = {"total": 0.0, "dendrite": 0.0, "axon": 0.0}
+METRIC_NAMES = [field.name for field in fields(Metrics)]
+
+
+def differences(old: Morphology, new: Morphology, compartment: int) -> dict[str, float | None]:
+    """The differences as the comparison takes them: `old` is measured with carried labels."""
+    return metric_differences(compute_metrics(carry_labels(old, new), compartment), compute_metrics(new, compartment))
+
+
+# --- Differences ---
+
+
+def test_difference_is_a_percentage_of_the_new_value():
+    assert difference(75, 100) == pytest.approx(-25)  # the old cell had less
+    assert difference(150, 100) == pytest.approx(50)
+    assert difference(7, 7) == 0
+
+
+def test_difference_when_the_new_value_is_zero():
+    assert difference(0, 0) == 0     # nothing at either version: no difference
+    assert difference(3, 0) is None  # undefined: there is nothing to take a percentage of
+
+
+def test_a_cut_cell_was_short_on_every_metric_the_cut_touched():
+    # CUT lost one of the dendrite's two tips, and with it the dendrite's only bifurcation.
+    assert differences(CUT, WHOLE, D) == pytest.approx({
+        "total_length": (25 - 30) / 30 * 100,
+        "n_stems": 0,
+        "n_bifurcations": -100,
+        "n_tips": -50,
+        "n_branches": (1 - 3) / 3 * 100,
+        "max_branch_order": -100,
+        "max_path_distance": 0,
+        "max_euclidean_distance": 0,
+    })
+
+
+def test_a_merged_cell_had_more():
+    assert differences(MERGED, WHOLE, D)["total_length"] == pytest.approx((70 - 30) / 30 * 100)
+    assert differences(MERGED, WHOLE, A)["total_length"] == pytest.approx((50 - 30) / 30 * 100)
+    assert differences(MERGED, WHOLE, D)["n_stems"] == pytest.approx(100)  # the piece on the soma is a second stem
+
+
+def test_a_metric_that_is_zero_only_at_the_new_version_has_no_difference():
+    # At v1926 the dendrite is one unbranched line. At v117 a foreign piece hung from its middle.
+    new = cell([(0, 0, S, -1), (10, 0, D, 0), (20, 0, D, 1)])
+    old = cell([(0, 0, S, -1), (10, 0, D, 0), (20, 0, D, 1), (10, 10, D, 1)])
+    found = differences(old, new, D)
+    assert found["n_bifurcations"] is None    # 1 against 0
+    assert found["max_branch_order"] is None  # 1 against 0
+    assert found["n_tips"] == pytest.approx(100)
+    assert found["total_length"] == pytest.approx(50)
+    assert differences(old, new, A) == dict.fromkeys(METRIC_NAMES, 0.0)  # no axon at either version
+
+
+def test_differences_are_keyed_by_the_eight_metric_names():
+    assert list(differences(CUT, WHOLE, D)) == METRIC_NAMES
+
+
+# --- Added and removed length ---
+
+
+def test_merged_against_whole_removes_the_glued_on_pieces_and_adds_nothing():
+    # Three foreign pieces of 20 µm: one on the axon, one on the dendrite, one on the soma (dendrite).
+    assert removed_length(MERGED, WHOLE) == pytest.approx({"total": 60, "dendrite": 40, "axon": 20})
+    assert added_length(MERGED, WHOLE) == NOTHING
+
+
+def test_cut_against_whole_adds_the_missing_tips_and_removes_nothing():
+    # Each missing tip is 5 µm from its parent: (20, 0) to (23, -4), and (0, -20) to (-3, -24).
+    assert added_length(CUT, WHOLE) == pytest.approx({"total": 10, "dendrite": 5, "axon": 5})
+    assert removed_length(CUT, WHOLE) == NOTHING
+
+
+def test_the_same_points_in_another_order_add_and_remove_nothing():
+    assert added_length(SAME_UNLABELLED, WHOLE) == NOTHING
+    assert removed_length(SAME_UNLABELLED, WHOLE) == NOTHING
+
+
+def test_removed_length_goes_by_carried_codes_not_the_ones_the_old_cell_came_with():
+    as_axon = Morphology("m", MERGED.xyz, MERGED.radius, np.where(MERGED.types == S, S, A), MERGED.parent_index)
+    assert removed_length(as_axon, WHOLE) == removed_length(MERGED, WHOLE)
+
+
+def test_a_point_that_moved_a_little_is_neither_added_nor_removed():
+    assert added_length(shifted(0.3), WHOLE) == NOTHING
+    assert removed_length(shifted(0.3), WHOLE) == NOTHING
+
+
+def test_a_point_that_moved_too_far_is_both_removed_and_added():
+    # Axon point (0, -20) sits at (0.7, -20) in the old cell. Only its own segment counts, at each
+    # version's length: its two children are where they were, so they are neither added nor removed.
+    old_segment = float(np.hypot(0.7, 10))
+    assert removed_length(shifted(0.7), WHOLE) == pytest.approx({"total": old_segment, "dendrite": 0, "axon": old_segment})
+    assert added_length(shifted(0.7), WHOLE) == pytest.approx({"total": 10, "dendrite": 0, "axon": 10})
+
+
+def test_added_and_removed_take_the_matching_distance():
+    assert added_length(shifted(0.7), WHOLE, distance_um=1.0) == NOTHING
+    assert removed_length(shifted(0.7), WHOLE, distance_um=1.0) == NOTHING
+
+
+# --- Property tests ---
+
+
+@given(labelled_cells())
+def test_any_cell_against_itself_has_no_difference_and_no_change(m: Morphology):
+    assert added_length(m, m) == NOTHING
+    assert removed_length(m, m) == NOTHING
+    for compartment in (D, A):
+        assert differences(m, m, compartment) == dict.fromkeys(METRIC_NAMES, 0.0)
+
+
+@given(labelled_cells(), labelled_cells())
+def test_added_one_way_is_removed_the_other_way(a: Morphology, b: Morphology):
+    # Even for two unrelated trees. Totals ignore the codes, so they must agree exactly.
+    added, removed = added_length(a, b), removed_length(b, a)
+    assert added["total"] == removed["total"]
+    # With a one-point soma, every segment is dendrite or axon.
+    assert added["dendrite"] + added["axon"] == pytest.approx(added["total"])
+    assert removed["dendrite"] + removed["axon"] == pytest.approx(removed["total"])
+    assert 0 <= added["total"] <= sum(lengths(b)) + 1e-9
+
+
+# --- The six fixture cells ---
+
+# nucleus id, then added and removed length in µm, each as (total, dendrite, axon).
+# From this code's own run, which the survey confirms: over the whole cache, a throwaway
+# matched added_length and removed_length to gap_cells.csv for every measured cell.
+FIXTURE_CHANGES = [
+    (588983, (  118.643,  118.643,     0.000), (   4.548,   4.548,    0.000)),
+    (517898, ( 7560.440, 1233.986,  6326.455), ( 124.081, 122.783,    1.298)),
+    (324332, (25226.305,  998.649, 24227.656), (8980.784,  51.092, 8929.692)),
+    (269485, ( 1208.739,  164.139,  1044.601), ( 750.006,   1.841,  748.165)),
+    (269247, (    0.000,    0.000,     0.000), (   0.000,   0.000,    0.000)),
+    (588839, (  186.165,  186.165,     0.000), (  16.893,  16.893,    0.000)),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("nucleus_id, added, removed", FIXTURE_CHANGES, ids=FIXTURE_IDS)
+def test_fixture_cells_added_and_removed_length(fixture_pairs, nucleus_id, added, removed):
+    old, new = fixture_pairs[nucleus_id]
+    assert tuple(added_length(old, new).values()) == pytest.approx(added, abs=0.01)
+    assert tuple(removed_length(old, new).values()) == pytest.approx(removed, abs=0.01)
+
+
+def test_a_cell_with_the_same_points_under_two_root_ids_has_no_difference_and_no_change(fixture_pairs):
+    # Tier 7: nucleus 269247. Only the radius differs between its two skeletons.
+    old, new = fixture_pairs[269247]
+    assert added_length(old, new) == NOTHING
+    assert removed_length(old, new) == NOTHING
+    for compartment in (D, A):
+        assert differences(old, new, compartment) == dict.fromkeys(METRIC_NAMES, 0.0)
