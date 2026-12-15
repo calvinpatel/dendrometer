@@ -2,18 +2,20 @@
 
 import csv
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from dendrometer.compare import carry_labels
 from dendrometer.metrics import compute_metrics
 from dendrometer.schema import AXON, DENDRITE, SOMA, CohortCell, Metrics, Morphology
 from dendrometer.skeleton import compartment_issues, skeleton_to_morphology
-from dendrometer.compare import added_length, carry_labels, metric_differences, removed_length
+from dendrometer.compare import (
+    added_length, carry_labels, group_summaries, metric_differences, removed_length, summary_cells
+)
 
 # A fetch takes a root id and returns that skeleton's arrays. Passing it in keeps run_cell free of file reads.
 Fetch = Callable[[str], Mapping[str, Any]]
@@ -133,3 +135,41 @@ def _both_compartments(m: Morphology) -> dict[str, Metrics]:
 
 def _as_dicts(metrics: Mapping[str, Metrics]) -> dict[str, dict[str, Any]]:
     return {name: asdict(found) for name, found in metrics.items()}
+
+
+def cohort_summary(results: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """The whole cohort in numbers, JSON-ready (SPEC_V2 §6).
+
+    - `cells`: how many cells are in the cohort, and how many have each status.
+    - `axon_left_out`: measured cells the axon summaries leave out, by reason.
+    - `length_change_um`: across measured cells, the median added length, removed length, and size of the gap.
+    - `groups`: every metric's differences summarized by strategy, one entry per GroupSummary.
+    """
+    results = list(results)
+    statuses = Counter(r["status"] for r in results)
+    measured = [r for r in results if r["status"] == "ok"]
+    no_strategy = sum(r["strategy_axon"] == "none" for r in measured)
+    return {
+        "cells": {
+            "cohort": len(results),
+            "measured": statuses["ok"],
+            "not_measured": statuses["not_measured"],
+            "failed": statuses["failed"],
+        },
+        "axon_left_out": {
+            "strategy_none": no_strategy,
+            "no_axon_at_v1926": len(measured) - no_strategy - len(summary_cells(results, "axon")),
+        },
+        "length_change_um": {
+            "added_median": _median(r["added_um"]["total"] for r in measured),
+            "removed_median": _median(r["removed_um"]["total"] for r in measured),
+            "gap_median_size": _median(abs(r["length_change_um"]["gap"]) for r in measured),
+        },
+        "groups": [asdict(summary) for summary in group_summaries(results)],
+    }
+
+
+def _median(values: Iterable[float]) -> float | None:
+    """The median, or None when there are no values: JSON has no NaN to stand for "nothing"."""
+    values = list(values)
+    return float(np.median(values)) if values else None

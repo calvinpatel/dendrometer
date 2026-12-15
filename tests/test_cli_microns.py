@@ -1,15 +1,20 @@
-"""`dendrometer microns` (SPEC_V2 §8): the command, on small caches built in a temporary folder."""
+"""`dendrometer microns` (SPEC_V2 §8): the command, on small caches built in a temporary folder.
+
+Also the two tables it writes beside the per-cell files: cells.json and summary.json (SPEC_V2 §6).
+"""
 
 import csv
 import json
 import shutil
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from dendrometer import cli
-from dendrometer.microns import cache_fetch, read_cohort, run_cell, run_cohort
+from dendrometer.compare import group_summaries
+from dendrometer.microns import cache_fetch, cohort_summary, read_cohort, run_cell, run_cohort
 from dendrometer.schema import AXON, DENDRITE, SOMA, CohortCell
 
 S, A, D = SOMA, AXON, DENDRITE
@@ -148,18 +153,21 @@ def test_microns_stops_when_only_the_cohort_table_is_there(tmp_path, capsys):
     assert "run scripts/fetch_microns.py first" in capsys.readouterr().err
 
 
-def test_microns_on_the_six_fixture_cells(tmp_path, capsys):
-    # A cache holding only the fixture cells: their rows of the committed cohort table, and their skeletons.
-    cache = tmp_path / "cache"
-    cache.mkdir()
-    shutil.copytree(REPO / "data" / "fixtures" / "microns" / "skeletons", cache / "skeletons")
+def make_fixture_cache(folder: Path) -> Path:
+    """A cache holding only the fixture cells: their rows of the committed cohort table, and their skeletons."""
+    folder.mkdir()
+    shutil.copytree(REPO / "data" / "fixtures" / "microns" / "skeletons", folder / "skeletons")
     with (REPO / "data" / "microns" / "cohort.csv").open(newline="") as f:
         rows = [row for row in csv.DictReader(f) if int(row["nucleus_id"]) in FIXTURE_NUCLEI]
-    with (cache / "cohort.csv").open("w", newline="") as f:
+    with (folder / "cohort.csv").open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=COHORT_COLUMNS)
         writer.writeheader()
         writer.writerows(rows)
+    return folder
 
+
+def test_microns_on_the_six_fixture_cells(tmp_path, capsys):
+    cache = make_fixture_cache(tmp_path / "cache")
     out = tmp_path / "out"
     assert cli.main(["microns", "--cache", str(cache), "--out", str(out)]) == 0
     assert "cells     6: 6 measured, 0 not measured, 0 failed" in capsys.readouterr().out
@@ -175,3 +183,118 @@ def test_run_is_still_there_and_a_command_is_still_required(capsys):
     with pytest.raises(SystemExit):
         cli.main([])
     assert "{run,microns}" in capsys.readouterr().err
+
+
+# --- The cohort's tables: cells.json and summary.json ---
+
+
+def test_microns_writes_the_cohort_table_and_the_summary(mixed_cache, tmp_path, capsys):
+    out = tmp_path / "out"
+    cli.main(["microns", "--cache", str(mixed_cache), "--out", str(out)])
+    assert f"wrote     {out / 'cells.json'}, {out / 'summary.json'}" in capsys.readouterr().out
+
+    # cells.json is every cell's result in the order of cohort.csv, the same as the per-cell files.
+    table = json.loads((out / "cells.json").read_text())
+    assert [(cell["nucleus_id"], cell["status"]) for cell in table] == [(101, "ok"), (102, "not_measured"), (103, "failed")]
+    for cell in table:
+        assert cell == json.loads((out / "cells" / f"{cell['nucleus_id']}.json").read_text())
+    assert table[0]["root_id_v117"] == "864691130000000101"  # still a string
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert list(summary) == ["cells", "axon_left_out", "length_change_um", "groups"]
+    assert summary["cells"] == {"cohort": 3, "measured": 1, "not_measured": 1, "failed": 1}
+
+
+def test_microns_prints_the_difference_in_total_length_for_each_group(mixed_cache, tmp_path, capsys):
+    # Cell 101 had 10 µm of dendrite and of axon at v117, and has 20 µm of each at v1926.
+    cli.main(["microns", "--cache", str(mixed_cache), "--out", str(tmp_path / "out")])
+    printed = capsys.readouterr().out
+    assert "length    dendrite_extended: 1 cells, median -50.0% (quartiles -50.0% to -50.0%)" in printed
+    assert "length    axon_fully_extended: 1 cells, median -50.0% (quartiles -50.0% to -50.0%)" in printed
+    assert printed.count("length    ") == 2  # total length only; the other metrics are in summary.json
+
+
+def test_microns_rewrites_the_tables_on_every_run(mixed_cache, tmp_path):
+    out = tmp_path / "out"
+    cli.main(["microns", "--cache", str(mixed_cache), "--out", str(out)])
+    (out / "summary.json").write_text('{"left over": true}')
+    cli.main(["microns", "--cache", str(mixed_cache), "--out", str(out)])
+    assert "groups" in json.loads((out / "summary.json").read_text())
+
+
+# Dendrite only, at v1926 and (shorter) at v117.
+NO_AXON = skeleton_of([(0, 0, S, -1), (10, 0, D, 0), (20, 0, D, 1)])
+NO_AXON_SHORTER = skeleton_of([(0, 0, S, -1), (10, 0, D, 0)])
+
+
+@pytest.fixture(scope="module")
+def five_results() -> list[dict]:
+    """One cell of each kind the summary tells apart."""
+    skeletons = {
+        "old": SHORTER, "new": WHOLE, "old-bare": NO_AXON_SHORTER, "new-bare": NO_AXON, "fragment": FRAGMENT,
+    }  # fmt: skip
+    cells = [
+        CohortCell(1, "old", "new", "dendrite_extended", "axon_fully_extended"),               # in every summary
+        CohortCell(2, "old", "new", "dendrite_extended", "none"),                              # no axon strategy
+        CohortCell(3, "old-bare", "new-bare", "dendrite_clean", "axon_partially_extended"),    # a strategy, no axon
+        CohortCell(4, "fragment", "new", "dendrite_clean", "axon_fully_extended"),             # not measured
+        CohortCell(5, "missing", "new", "dendrite_clean", "axon_fully_extended"),              # failed
+    ]  # fmt: skip
+    return [run_cell(cell, skeletons.__getitem__) for cell in cells]
+
+
+def test_the_summary_counts_the_cohort_by_status(five_results):
+    assert [r["status"] for r in five_results] == ["ok", "ok", "ok", "not_measured", "failed"]
+    assert cohort_summary(five_results)["cells"] == {"cohort": 5, "measured": 3, "not_measured": 1, "failed": 1}
+
+
+def test_the_summary_counts_what_the_axon_groups_leave_out(five_results):
+    summary = cohort_summary(five_results)
+    assert summary["axon_left_out"] == {"strategy_none": 1, "no_axon_at_v1926": 1}
+    axon_cells = sum(g["n_cells"] for g in summary["groups"] if g["compartment"] == "axon" and g["metric"] == "total_length")
+    assert axon_cells == 3 - 1 - 1
+
+
+def test_the_summary_holds_the_median_added_and_removed_length(five_results):
+    # Added: 20 µm in cells 1 and 2 (10 of dendrite, 10 of axon) and 10 µm in cell 3. Nothing was removed.
+    assert [r["added_um"]["total"] for r in five_results[:3]] == pytest.approx([20, 20, 10])
+    assert cohort_summary(five_results)["length_change_um"] == pytest.approx(
+        {"added_median": 20, "removed_median": 0, "gap_median_size": 0}
+    )
+
+
+def test_the_summarys_groups_are_the_group_summaries(five_results):
+    summary = cohort_summary(five_results)
+    assert summary["groups"] == [asdict(s) for s in group_summaries(five_results)]
+    assert len(summary["groups"]) == (2 + 1) * 8  # two dendrite groups and one axon group, eight metrics each
+    json.dumps(summary, allow_nan=False)
+
+
+def test_a_cohort_with_nothing_measured_still_has_a_summary(five_results):
+    for results in ([], five_results[3:]):
+        summary = cohort_summary(results)
+        assert summary["cells"]["measured"] == 0
+        assert summary["axon_left_out"] == {"strategy_none": 0, "no_axon_at_v1926": 0}
+        assert summary["length_change_um"] == {"added_median": None, "removed_median": None, "gap_median_size": None}
+        assert summary["groups"] == []
+        json.dumps(summary, allow_nan=False)
+
+
+def test_the_summary_reads_its_results_once(five_results):
+    assert cohort_summary(r for r in five_results) == cohort_summary(five_results)
+
+
+def test_microns_summary_on_the_six_fixture_cells(tmp_path):
+    cache = make_fixture_cache(tmp_path / "cache")
+    out = tmp_path / "out"
+    assert cli.main(["microns", "--cache", str(cache), "--out", str(out)]) == 0
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["cells"] == {"cohort": 6, "measured": 6, "not_measured": 0, "failed": 0}
+    assert summary["axon_left_out"] == {"strategy_none": 0, "no_axon_at_v1926": 0}
+    # The six are all dendrite_extended; three are axon_fully_extended and three axon_interareal.
+    assert sorted({(g["strategy"], g["n_cells"]) for g in summary["groups"]}) == [
+        ("axon_fully_extended", 3), ("axon_interareal", 3), ("dendrite_extended", 6),
+    ]  # fmt: skip
+    assert summary["length_change_um"]["gap_median_size"] == pytest.approx(2.432, abs=0.001)
+    assert len(json.loads((out / "cells.json").read_text())) == 6

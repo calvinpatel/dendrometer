@@ -1,11 +1,10 @@
 """`dendrometer run`: rebuild everything in results/ from the snapshot and the reference tables (SPEC §7).
 
-`dendrometer microns`: measure every cohort cell at both releases, one result file per cell.
+`dendrometer microns`: rebuild everything in results/microns/ from the MICrONS cache (SPEC_V2 §8).
 """
 
 import argparse
 import json
-from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
@@ -13,7 +12,7 @@ from typing import Any
 
 from dendrometer.analysis import compare_groups
 from dendrometer.metrics import compute_all
-from dendrometer.microns import cache_fetch, read_cohort, run_cohort
+from dendrometer.microns import cache_fetch, read_cohort, run_cohort, cohort_summary
 from dendrometer.reference import (
     LAB_COLUMNS,
     LAB_FEATURES,
@@ -71,22 +70,44 @@ def write_results(results: Mapping[str, Any], out_dir: Path) -> list[Path]:
     return written
 
 
-def run_microns(cache_dir: Path, out_dir: Path) -> int:
-    """`dendrometer microns`: measure every cohort cell at both releases, one result file per cell.
+def build_microns_results(results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """What `dendrometer microns` writes beside the per-cell files, as {file name: JSON-ready content}."""
+    return {
+        "cells.json": list(results),  # the cohort table: every cell's result, in the order of cohort.csv
+        "summary.json": cohort_summary(results),
+    }
 
+
+def run_microns(cache_dir: Path, out_dir: Path) -> int:
+    """`dendrometer microns`: measure every cohort cell at both releases, then write the cohort's tables.
+
+    Writes one result file per cell as it goes, then cells.json and summary.json.
     Returns the exit code: 0 when no cell failed, 1 when one did.
     """
     cells = read_cohort(cache_dir / "cohort.csv")
     results = run_cohort(cells, cache_fetch(cache_dir / "skeletons"), out_dir / "cells")
+    tables = build_microns_results(results)
+    written = write_results(tables, out_dir)
 
-    counts = Counter(result["status"] for result in results)
-    print(f"cells     {len(results)}: {counts['ok']} measured, {counts['not_measured']} not measured, {counts['failed']} failed")
+    counts = tables["summary.json"]["cells"]
+    print(
+        f"cells     {counts['cohort']}: {counts['measured']} measured, "
+        f"{counts['not_measured']} not measured, {counts['failed']} failed"
+    )
     failed = [result for result in results if result["status"] == "failed"]
     for result in failed[:10]:
         print(f"failed    nucleus {result['nucleus_id']}: {result['error']}")
     if len(failed) > 10:
         print(f"failed    and {len(failed) - 10} more; each cell's file holds its error")
+    # Total length at v117 against v1926, one line per group. The other metrics are in summary.json.
+    for group in tables["summary.json"]["groups"]:
+        if group["metric"] == "total_length" and group["n_cells"] > 0:
+            print(
+                f"length    {group['strategy']}: {group['n_cells']} cells, median {group['median']:+.1f}% "
+                f"(quartiles {group['q1']:+.1f}% to {group['q3']:+.1f}%)"
+            )
     print(f"wrote     {out_dir / 'cells'} ({len(results)} files)")
+    print("wrote     " + ", ".join(str(path) for path in written))
     return 0 if not failed else 1
 
 
