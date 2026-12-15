@@ -1,4 +1,4 @@
-# One image: the API, the built viewer, the snapshot's SWC files, and the precomputed results (SPEC §6).
+# One image: the API, the built viewer, the snapshot's SWC files, and the precomputed results (SPEC §6, SPEC_V2 §8).
 
 # Stage 1: build the viewer. Node is needed only here; nothing from this stage but dist/ reaches the image.
 FROM node:26-slim AS viewer
@@ -37,6 +37,8 @@ COPY --from=viewer /viewer/dist viewer/dist
 ENV DENDROMETER_VIEWER=viewer/dist
 
 # 6. The data the API serves. Both folders are gitignored, so CI builds with them empty.
+#    results/ includes results/microns/: every MICrONS cell's numbers, and the skeletons of the cells the viewer draws.
+#    .dockerignore leaves out results/microns/cells/, because cells.json holds the same numbers in one file.
 COPY data/snapshot/swc/ data/snapshot/swc/
 COPY results/ results/
 

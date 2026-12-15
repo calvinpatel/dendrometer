@@ -10,3 +10,4 @@ tests
 docs
 viewer/node_modules
 viewer/dist
+results/microns/cells
