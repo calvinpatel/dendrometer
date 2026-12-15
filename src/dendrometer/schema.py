@@ -74,6 +74,16 @@ class Metrics:
     max_euclidean_distance: float   # µm
 
 
+@dataclass(frozen=True)
+class CohortCell:
+    """One row of data/microns/cohort.csv: a cell and its root id at each release (SPEC_V2 §3.3)."""
+    nucleus_id: int
+    root_id_v117: str       # root ids have 18 digits and stay strings
+    root_id_v1926: str
+    strategy_dendrite: str
+    strategy_axon: str
+
+
 @dataclass(frozen=True, eq=False)
 class ShollProfile:
     step_um: float

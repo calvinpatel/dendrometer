@@ -6,6 +6,7 @@ The v2 spec was drafted on 2026-12-11 from three checks run on Cal's machine tha
 
 Changes since the baseline, newest first. Format: `- YYYY-MM-DD — what changed. Why.`
 
+- 2026-12-14 — §8: run_cell takes the cell's cohort row, not only its nucleus id. It needs both root ids to fetch the skeletons and both strategies for the result.
 - 2026-12-14 — §5, §7 and §12: a removed v117 piece attached straight to the soma is coded dendrite. The carry rule gave it no compartment, and the survey found such pieces in 547 of the 2,158 measured cells (median 14 µm).
 - 2026-12-14 — §5, §6, §7, §8, §10, §11, §12 and D20: v117 is measured with v1926's compartment codes, carried over by position. The survey found the service gives no axon codes for 1,016 v117 skeletons and codes everything in them as dendrite, which inflated their v117 dendrite length.
 - 2026-12-14 — §3.2, §4, §6, §7, §8, §12 and D21: the nine cells whose v117 skeleton is a single point with no soma are counted, not measured, and soma shift is dropped as a check. It is zero for every cell, because both skeletons are rooted at the nucleus.

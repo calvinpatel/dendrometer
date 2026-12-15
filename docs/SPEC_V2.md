@@ -282,7 +282,7 @@ results/microns/            written by `dendrometer microns` (gitignored)
 
 **Per-cell run**
 
-- One function per cell, `run_cell(nucleus_id, fetch)`. `fetch` is passed in, so tests run on hand-built cells and the real run reads the cache.
+- One function per cell, `run_cell(cell, fetch)`, where `cell` is the cell's row of `cohort.csv`. `fetch` is passed in, so tests run on hand-built cells and the real run reads the cache.
 - One result file per cell, with status `ok`, `not_measured` or `failed`. A cell whose v117 skeleton has no soma point is `not_measured`. A failed cell writes its error into its own file and the run carries on. Every run recomputes every cell from the cache. Only the fetch skips what it already has.
 - Result files are written to a temporary name and then renamed, so a crash never leaves a half-written file that looks finished.
 
