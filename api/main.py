@@ -1,4 +1,8 @@
-"""The HTTP API (SPEC §7). Serves what `dendrometer run` wrote to results/, plus the snapshot's SWC files."""
+"""The HTTP API (SPEC §7, SPEC_V2 §8).
+
+Serves what `dendrometer run` wrote to results/, plus the snapshot's SWC files, and what
+`dendrometer microns` wrote to results/microns/ when that folder is there.
+"""
 
 import json
 import os
@@ -17,6 +21,8 @@ from dendrometer.swc import load_swc, neuron_id_of, parse_swc
 from dendrometer.metrics import branch_orders, compute_metrics
 
 RESULT_FILES = ("neurons.json", "issues.json", "tier2.json", "tier4.json")
+MICRONS_FILES = ("cells.json", "summary.json", "tiers.json")
+NO_MICRONS = "no MICrONS results here; run `uv run dendrometer microns` first"
 MAX_UPLOAD_BYTES = 2_000_000  # about twenty times the largest file in the fixture set
 
 
@@ -46,10 +52,14 @@ class NeuronDetail(Neuron):
 
 
 class Validation(BaseModel):
-    passed: bool                  # True only when all three reports below passed
+    passed: bool                  # True only when every report below passed
     tier2: dict[str, Any]         # metrics against NeuroMorpho's measurements, with the lab's table reported
     tier4a: dict[str, Any]        # the statistics code against the paper's published values
     tier4b: dict[str, Any]        # the D1 vs. D2 analysis on our metrics against the same analysis on the lab's
+    # Tiers 5 to 7 (SPEC_V2 §7) are left out of the answer when there are no MICrONS results.
+    tier5: dict[str, Any] | None = None   # skeleton conversion
+    tier6: dict[str, Any] | None = None   # metrics by compartment, and carried labels
+    tier7: dict[str, Any] | None = None   # the comparison of the two releases
 
 
 class NeuronPage(BaseModel):
@@ -75,6 +85,97 @@ class ShollResponse(BaseModel):
     step_um: float
     radii: list[float]            # µm: step, 2·step, …
     crossings: list[int]               # dendrite segments crossing the sphere of each radius
+
+
+# --- MICrONS: the same cell at two releases (SPEC_V2 §8) ---
+
+DendriteStrategy = Literal["dendrite_extended", "dendrite_clean"]
+AxonStrategy = Literal["axon_partially_extended", "axon_fully_extended", "axon_interareal", "none"]
+
+
+class MetricValues(BaseModel):
+    total_length: float           # µm
+    n_stems: int
+    n_bifurcations: int
+    n_tips: int
+    n_branches: int
+    max_branch_order: int
+    max_path_distance: float      # µm
+    max_euclidean_distance: float # µm
+
+
+class MetricDifferences(BaseModel):
+    """(v117 − v1926) / v1926 × 100 for each metric. None where the v1926 value is zero and the v117 value is not."""
+    total_length: float | None
+    n_stems: float | None
+    n_bifurcations: float | None
+    n_tips: float | None
+    n_branches: float | None
+    max_branch_order: float | None
+    max_path_distance: float | None
+    max_euclidean_distance: float | None
+
+
+class MicronsCell(BaseModel):
+    nucleus_id: int
+    status: Literal["ok", "not_measured", "failed"]
+    root_id_v117: str             # root ids are strings: they have 18 digits, more than a JavaScript number holds
+    root_id_v1926: str
+    same_id: bool
+    strategy_dendrite: str
+    strategy_axon: str
+    # The rest is there only for a measured cell (status "ok").
+    points: dict[str, int] | None = None                         # by release: "v117", "v1926"
+    metrics: dict[str, dict[str, MetricValues]] | None = None    # by release, then "dendrite" or "axon"
+    differences: dict[str, MetricDifferences] | None = None      # by "dendrite" or "axon"
+
+
+class LengthByCompartment(BaseModel):
+    total: float                  # µm
+    dendrite: float
+    axon: float
+
+
+class LengthChange(BaseModel):
+    net: float                    # µm: total length at v1926 minus at v117
+    added_minus_removed: float
+    gap: float                    # added_minus_removed minus net
+
+
+class MicronsCellDetail(MicronsCell):
+    added_um: LengthByCompartment | None = None
+    removed_um: LengthByCompartment | None = None
+    length_change_um: LengthChange | None = None
+    issues: dict[str, list[Issue]] | None = None   # by release
+    reason: str | None = None     # why a cell was not measured
+    error: str | None = None      # what went wrong for a failed cell
+
+
+class MicronsCellPage(BaseModel):
+    total: int                    # cells matching the filters, across all pages
+    limit: int
+    offset: int
+    cells: list[MicronsCell]
+
+
+class GroupSummary(BaseModel):
+    compartment: str
+    strategy: str
+    metric: str
+    n_cells: int
+    n_undefined: int
+    median: float | None          # percent, like q1 and q3
+    q1: float | None
+    q3: float | None
+    share_zero: float | None      # 0 to 1
+    share_beyond_5: float | None
+
+
+class MicronsSummary(BaseModel):
+    cells: dict[str, int]                         # cohort, measured, not_measured, failed
+    axon_left_out: dict[str, int]                 # strategy_none, no_axon_at_v1926
+    length_change_um: dict[str, float | None]     # added_median, removed_median, gap_median_size
+    groups: list[GroupSummary]
 
 
 def create_app(
@@ -105,6 +206,17 @@ def create_app(
     tier4 = read("tier4.json")
 
     by_id = {record["neuron_id"]: record for record in neurons}
+
+    # MICrONS results are optional: a clone that has only run `dendrometer run` still serves v1.
+    microns_dir = results_dir / "microns"
+    microns = None
+    cell_by_nucleus: dict[int, dict[str, Any]] = {}
+    if microns_dir.is_dir():
+        missing = [name for name in MICRONS_FILES if not (microns_dir / name).exists()]
+        if missing:
+            raise RuntimeError(f"{microns_dir} is missing {', '.join(missing)}; run `uv run dendrometer microns` again")
+        microns = {name: json.loads((microns_dir / name).read_text(encoding="utf-8")) for name in MICRONS_FILES}
+        cell_by_nucleus = {cell["nucleus_id"]: cell for cell in microns["cells.json"]}
 
     # Every SWC file by neuron id. Requests look files up here and never build a path from their input.
     swc_files = {neuron_id_of(path): path for path in swc_dir.glob("*.swc")}
@@ -174,15 +286,44 @@ def create_app(
             "crossings": profile.crossings.tolist(),
         }
 
-    @app.get("/validation", response_model=Validation)
+    # exclude_none drops tier5 to tier7 from the answer when they are None. Values inside a report are untouched.
+    @app.get("/validation", response_model=Validation, response_model_exclude_none=True)
     def validation():
-        tier4a, tier4b = tier4["tier4a"], tier4["tier4b"]
-        return {
-            "passed": tier2["passed"] and tier4a["passed"] and tier4b["passed"],
-            "tier2": tier2,
-            "tier4a": tier4a,
-            "tier4b": tier4b,
-        }
+        reports = {"tier2": tier2, "tier4a": tier4["tier4a"], "tier4b": tier4["tier4b"]}
+        if microns is not None:
+            reports |= microns["tiers.json"]  # tier5, tier6, tier7
+        return {"passed": all(report["passed"] for report in reports.values())} | reports
+
+    def microns_results() -> dict[str, Any]:
+        """The MICrONS results, or 404 where `dendrometer microns` has not been run."""
+        if microns is None:
+            raise HTTPException(status_code=404, detail=NO_MICRONS)
+        return microns
+
+    @app.get("/microns/cells", response_model=MicronsCellPage)
+    def list_cells(
+        strategy_dendrite: DendriteStrategy | None = None,
+        strategy_axon: AxonStrategy | None = None,
+        limit: int = Query(50, ge=1, le=500),
+        offset: int = Query(0, ge=0),
+    ):
+        matching = [
+            cell for cell in microns_results()["cells.json"]
+            if (strategy_dendrite is None or cell["strategy_dendrite"] == strategy_dendrite)
+            and (strategy_axon is None or cell["strategy_axon"] == strategy_axon)
+        ]
+        return {"total": len(matching), "limit": limit, "offset": offset, "cells": matching[offset:offset + limit]}
+
+    @app.get("/microns/cells/{nucleus_id}", response_model=MicronsCellDetail)
+    def get_cell(nucleus_id: int):
+        microns_results()  # 404 first where there are no results at all
+        if nucleus_id not in cell_by_nucleus:
+            raise HTTPException(status_code=404, detail=f"no cell with nucleus id {nucleus_id}")
+        return cell_by_nucleus[nucleus_id]
+
+    @app.get("/microns/summary", response_model=MicronsSummary)
+    def microns_summary():
+        return microns_results()["summary.json"]
 
     @app.post("/analyze", response_model=NeuronDetail)
     def analyze(file: UploadFile):
