@@ -1,7 +1,11 @@
-"""`dendrometer run`: rebuild everything in results/ from the snapshot and the reference tables (SPEC §7)."""
+"""`dendrometer run`: rebuild everything in results/ from the snapshot and the reference tables (SPEC §7).
+
+`dendrometer microns`: measure every cohort cell at both releases, one result file per cell.
+"""
 
 import argparse
 import json
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
@@ -9,6 +13,7 @@ from typing import Any
 
 from dendrometer.analysis import compare_groups
 from dendrometer.metrics import compute_all
+from dendrometer.microns import cache_fetch, read_cohort, run_cohort
 from dendrometer.reference import (
     LAB_COLUMNS,
     LAB_FEATURES,
@@ -27,6 +32,8 @@ from dendrometer.reference import (
 SNAPSHOT_DIR = Path("data/snapshot")
 REFERENCE_DIR = Path("data/reference")
 RESULTS_DIR = Path("results")
+MICRONS_DIR = Path("data/microns")
+MICRONS_RESULTS_DIR = Path("results/microns")
 
 
 def build_results(snapshot_dir: Path, reference_dir: Path) -> dict[str, Any]:
@@ -64,6 +71,25 @@ def write_results(results: Mapping[str, Any], out_dir: Path) -> list[Path]:
     return written
 
 
+def run_microns(cache_dir: Path, out_dir: Path) -> int:
+    """`dendrometer microns`: measure every cohort cell at both releases, one result file per cell.
+
+    Returns the exit code: 0 when no cell failed, 1 when one did.
+    """
+    cells = read_cohort(cache_dir / "cohort.csv")
+    results = run_cohort(cells, cache_fetch(cache_dir / "skeletons"), out_dir / "cells")
+
+    counts = Counter(result["status"] for result in results)
+    print(f"cells     {len(results)}: {counts['ok']} measured, {counts['not_measured']} not measured, {counts['failed']} failed")
+    failed = [result for result in results if result["status"] == "failed"]
+    for result in failed[:10]:
+        print(f"failed    nucleus {result['nucleus_id']}: {result['error']}")
+    if len(failed) > 10:
+        print(f"failed    and {len(failed) - 10} more; each cell's file holds its error")
+    print(f"wrote     {out_dir / 'cells'} ({len(results)} files)")
+    return 0 if not failed else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """The `dendrometer` command. Returns the exit code: 0 when every tier passes, 1 when one fails."""
     parser = argparse.ArgumentParser(prog="dendrometer", description="Measure neuron morphology from SWC files.")
@@ -72,7 +98,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--snapshot", type=Path, default=SNAPSHOT_DIR, help="folder holding swc/ and measurements/")
     run.add_argument("--reference", type=Path, default=REFERENCE_DIR, help="folder holding the lab's tables")
     run.add_argument("--out", type=Path, default=RESULTS_DIR, help="folder to write the results to")
+    microns = commands.add_parser("microns", help="rebuild results/microns/ from the MICrONS skeleton cache")
+    microns.add_argument("--cache", type=Path, default=MICRONS_DIR, help="folder holding cohort.csv and skeletons/")
+    microns.add_argument("--out", type=Path, default=MICRONS_RESULTS_DIR, help="folder to write the results to")
     args = parser.parse_args(argv)
+
+    if args.command == "microns":
+        if not (args.cache / "cohort.csv").exists() or not (args.cache / "skeletons").is_dir():
+            parser.error(f"no MICrONS cache in {args.cache}; run scripts/fetch_microns.py first")
+        return run_microns(args.cache, args.out)
 
     if not (args.snapshot / "swc").is_dir():
         parser.error(f"no snapshot in {args.snapshot}; run scripts/fetch_snapshot.py first")

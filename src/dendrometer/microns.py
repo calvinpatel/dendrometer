@@ -2,7 +2,7 @@
 
 import csv
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -79,6 +79,19 @@ def run_cell(cell: CohortCell, fetch: Fetch) -> dict[str, Any]:
         }
     except Exception as error:  # on purpose: whatever went wrong belongs in this cell's result
         return head | {"status": "failed"} | ids | {"error": f"{type(error).__name__}: {error}"}
+
+
+def run_cohort(cells: Sequence[CohortCell], fetch: Fetch, out_dir: Path) -> list[dict[str, Any]]:
+    """Run every cell, writing each result as it finishes. Returns the results in the order of `cells`.
+
+    A cell that fails is written like any other, and the run carries on.
+    """
+    results = []
+    for cell in cells:
+        result = run_cell(cell, fetch)
+        write_result(result, out_dir)
+        results.append(result)
+    return results
 
 
 def write_result(result: Mapping[str, Any], out_dir: Path) -> Path:
