@@ -46,6 +46,15 @@ def carry_labels(old: Morphology, new: Morphology, distance_um: float = MATCHING
     return Morphology(old.neuron_id, old.xyz, old.radius, types, old.parent_index)
 
 
+def matched_points(m: Morphology, other: Morphology, distance_um: float = MATCHING_DISTANCE_UM) -> np.ndarray:
+    """True for each point of `m` that has a point of `other` within the matching distance (SPEC_V2 §6).
+
+    The rest are the points added_length and removed_length count: at v1926 they are added, at v117 removed.
+    """
+    distance, _ = nearest(m.xyz, other.xyz)
+    return distance <= distance_um
+
+
 def difference(old: float, new: float) -> float | None:
     """How far the old value was from the new one, in percent of the new one (SPEC_V2 §6).
 

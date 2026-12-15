@@ -13,7 +13,15 @@ from typing import Any
 
 from dendrometer.analysis import compare_groups
 from dendrometer.metrics import compute_all
-from dendrometer.microns import Fetch, cache_fetch, read_cohort, run_cohort, cohort_summary, tier_report
+from dendrometer.microns import (
+    Fetch,
+    cache_fetch,
+    read_cohort,
+    run_cohort,
+    cohort_summary,
+    tier_report,
+    write_sample,
+)
 from dendrometer.schema import CohortCell
 from dendrometer.reference import (
     LAB_COLUMNS,
@@ -102,7 +110,8 @@ def tier_lines(name: str, tier: Mapping[str, Any]) -> list[str]:
 def run_microns(cache_dir: Path, out_dir: Path) -> int:
     """`dendrometer microns`: measure every cohort cell at both releases, then write the cohort's tables.
 
-    Writes one result file per cell as it goes, then cells.json, summary.json and tiers.json.
+    Writes one result file per cell as it goes, then cells.json, summary.json and tiers.json,
+    then copies the skeletons of the cells the viewer can draw into skeletons/.
     Returns the exit code: 0 when no cell failed and no tier failed, 1 otherwise.
     """
     cells = read_cohort(cache_dir / "cohort.csv")
@@ -110,6 +119,7 @@ def run_microns(cache_dir: Path, out_dir: Path) -> int:
     results = run_cohort(cells, fetch, out_dir / "cells")
     tables = build_microns_results(results, cells, fetch, cache_dir)
     written = write_results(tables, out_dir)
+    sample = write_sample(results, cache_dir / "skeletons", out_dir / "skeletons")
 
     counts = tables["summary.json"]["cells"]
     print(
@@ -133,6 +143,7 @@ def run_microns(cache_dir: Path, out_dir: Path) -> int:
         print("\n".join(tier_lines(name, tier)))
     print(f"wrote     {out_dir / 'cells'} ({len(results)} files)")
     print("wrote     " + ", ".join(str(path) for path in written))
+    print(f"wrote     {out_dir / 'skeletons'} (both releases of {len(sample)} cells, for the viewer)")
     return 0 if not failed and all(tier["passed"] for tier in tiers.values()) else 1
 
 

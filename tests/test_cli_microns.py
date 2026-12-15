@@ -2,6 +2,7 @@
 
 Also the tables it writes beside the per-cell files: cells.json and summary.json (SPEC_V2 §6),
 and tiers.json (SPEC_V2 §7), whose checks are tested in tests/test_tiers.py.
+Last, the sample of cells whose skeletons it copies into skeletons/ for the viewer (SPEC_V2 §8).
 """
 
 import csv
@@ -15,7 +16,7 @@ import pytest
 
 from dendrometer import cli, microns
 from dendrometer.compare import group_summaries
-from dendrometer.microns import cache_fetch, cohort_summary, read_cohort, run_cell, run_cohort
+from dendrometer.microns import cache_fetch, cohort_summary, read_cohort, run_cell, run_cohort, sample_cells, write_sample
 from dendrometer.schema import AXON, DENDRITE, SOMA, CohortCell
 
 S, A, D = SOMA, AXON, DENDRITE
@@ -360,3 +361,93 @@ def test_a_tier_line_counts_its_checks():
         "Tier 7    FAILED",
         "          c: 3 of 4",
     ]
+
+
+# --- The sample of cells the viewer can draw: skeletons/ ---
+
+
+def measured(nucleus_id: int, dendrite_difference: float | None) -> dict:
+    """A result with only what the sample reads."""
+    return {
+        "nucleus_id": nucleus_id, "status": "ok", "root_id_v117": f"old{nucleus_id}", "root_id_v1926": f"new{nucleus_id}",
+        "differences": {"dendrite": {"total_length": dendrite_difference}},
+    }  # fmt: skip
+
+
+def test_a_small_cohort_is_sampled_whole():
+    results = [measured(3, 5.0), measured(1, -20.0), measured(2, 0.0)]
+    assert sample_cells(results) == [1, 2, 3]  # in nucleus id order
+
+
+def test_a_large_cohort_is_sampled_evenly_across_the_difference():
+    # 1,000 cells whose difference rises with their nucleus id: -500 % ... +499 %.
+    results = [measured(n, float(n - 500)) for n in range(1000)]
+    sample = sample_cells(results, n=100)
+    assert len(sample) == 100
+    assert (sample[0], sample[-1]) == (0, 999)  # the two ends are always in
+    steps = {later - earlier for earlier, later in zip(sample, sample[1:])}
+    assert steps <= {10, 11}  # 999 / 99 is a little over 10
+
+
+def test_the_sample_goes_by_the_difference_not_the_nucleus_id():
+    results = [measured(n, float(-n)) for n in range(1000)]  # now the difference falls as the id rises
+    assert sample_cells(results, n=3) == [0, 500, 999]
+    results = [measured(1, 9.0), measured(2, -9.0), measured(3, 0.0), measured(4, 1.0), measured(5, 2.0)]
+    assert sample_cells(results, n=2) == [1, 2]  # the lowest and the highest
+
+
+def test_cells_with_the_same_difference_are_sampled_the_same_way_every_time():
+    results = [measured(n, 0.0) for n in range(50)]
+    assert sample_cells(results, n=5) == sample_cells(list(reversed(results)), n=5) == [0, 12, 24, 36, 49]
+
+
+def test_the_reference_cells_are_always_in_the_sample():
+    results = [measured(n, float(n)) for n in range(1000)] + [measured(588983, 3.5), measured(269247, 0.0)]
+    sample = sample_cells(results, n=10)
+    assert {588983, 269247} <= set(sample)
+    assert 10 <= len(sample) <= 12
+
+
+def test_only_measured_cells_with_a_difference_are_sampled():
+    results = [
+        measured(1, -5.0),
+        measured(2, None),  # no dendrite at v1926 to take a percentage of
+        {"nucleus_id": 3, "status": "not_measured", "root_id_v117": "old3", "root_id_v1926": "new3"},
+        {"nucleus_id": 4, "status": "failed", "root_id_v117": "old4", "root_id_v1926": "new4"},
+        {"nucleus_id": 588839, "status": "not_measured", "root_id_v117": "o", "root_id_v1926": "n"},  # even a reference cell
+    ]
+    assert sample_cells(results) == [1]
+    assert sample_cells([]) == []
+
+
+def test_write_sample_copies_both_skeletons_of_each_sampled_cell(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    for name in ("old1", "new1", "old2", "new2", "both3"):
+        (cache / f"{name}.npz").write_bytes(name.encode())
+    results = [measured(1, -5.0), measured(2, 5.0), measured(3, 0.0) | {"root_id_v117": "both3", "root_id_v1926": "both3"}]
+    out = tmp_path / "out" / "skeletons"
+
+    assert write_sample(results, cache, out, n=2) == [1, 2]
+    assert sorted(path.name for path in out.iterdir()) == ["new1.npz", "new2.npz", "old1.npz", "old2.npz"]
+    assert (out / "old1.npz").read_bytes() == b"old1"
+
+    # A second run with another sample leaves only that sample's files. A same-id cell is one file.
+    assert write_sample(results[1:], cache, out) == [2, 3]
+    assert sorted(path.name for path in out.iterdir()) == ["both3.npz", "new2.npz", "old2.npz"]
+
+
+def test_microns_copies_the_samples_skeletons(mixed_cache, tmp_path, capsys):
+    out = tmp_path / "out"
+    cli.main(["microns", "--cache", str(mixed_cache), "--out", str(out)])
+    # Of the three cells only 101 was measured, so only its two skeletons are copied.
+    assert sorted(path.name for path in (out / "skeletons").iterdir()) == ["864691130000000101.npz", "864691130000000201.npz"]
+    assert (out / "skeletons" / "864691130000000201.npz").read_bytes() == (mixed_cache / "skeletons" / "864691130000000201.npz").read_bytes()
+    assert f"wrote     {out / 'skeletons'} (both releases of 1 cells, for the viewer)" in capsys.readouterr().out
+
+
+def test_microns_samples_all_six_fixture_cells(tmp_path):
+    cache = make_fixture_cache(tmp_path / "cache")
+    out = tmp_path / "out"
+    cli.main(["microns", "--cache", str(cache), "--out", str(out)])
+    assert len(list((out / "skeletons").glob("*.npz"))) == 12

@@ -14,7 +14,15 @@ from hypothesis import strategies as st
 
 from dataclasses import fields
 
-from dendrometer.compare import added_length, carry_labels, difference, metric_differences, nearest, removed_length
+from dendrometer.compare import (
+    added_length,
+    carry_labels,
+    difference,
+    matched_points,
+    metric_differences,
+    nearest,
+    removed_length,
+)
 from dendrometer.metrics import compute_metrics
 from dendrometer.schema import AXON, DENDRITE, SOMA, Metrics, Morphology
 from dendrometer.skeleton import skeleton_to_morphology
@@ -407,6 +415,25 @@ def test_a_point_that_moved_too_far_is_both_removed_and_added():
 def test_added_and_removed_take_the_matching_distance():
     assert added_length(shifted(0.7), WHOLE, distance_um=1.0) == NOTHING
     assert removed_length(shifted(0.7), WHOLE, distance_um=1.0) == NOTHING
+
+
+def test_matched_points_are_the_ones_the_other_version_also_has():
+    # WHOLE against CUT: every point but the two tips CUT is missing.
+    missing = [(23.0, -4.0), (-3.0, -24.0)]
+    assert [tuple(xy) for xy in WHOLE.xyz[~matched_points(WHOLE, CUT), :2].tolist()] == missing
+    assert matched_points(CUT, WHOLE).all()
+    assert matched_points(WHOLE, shifted(0.3)).all()
+    assert (~matched_points(WHOLE, shifted(0.7))).sum() == 1
+    assert matched_points(WHOLE, shifted(0.7), distance_um=1.0).all()
+
+
+@given(labelled_cells(), labelled_cells())
+def test_unmatched_points_are_what_added_and_removed_length_count(a: Morphology, b: Morphology):
+    lone = ~matched_points(b, a)
+    lone[0] = False  # the soma has no segment
+    length = float(np.linalg.norm(b.xyz[lone] - b.xyz[b.parent_index[lone]], axis=1).sum())
+    assert added_length(a, b)["total"] == pytest.approx(length)
+    assert removed_length(b, a)["total"] == pytest.approx(length)
 
 
 # --- Property tests ---

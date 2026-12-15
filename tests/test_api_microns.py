@@ -1,5 +1,5 @@
-"""The MICrONS endpoints (SPEC_V2 §8): /microns/cells, /microns/cells/{nucleus_id}, /microns/summary,
-and Tiers 5 to 7 in /validation.
+"""The MICrONS endpoints (SPEC_V2 §8): /microns/cells, /microns/cells/{nucleus_id} and its /morphology,
+/microns/summary, and Tiers 5 to 7 in /validation.
 
 The results are the ones `dendrometer microns` writes for a small cache: the six fixture cells,
 plus three hand-built cells that end up not measured, failed, and measured with an undefined difference.
@@ -115,10 +115,10 @@ def test_a_listed_cell_has_both_releases_metrics_and_the_differences(client, wri
     cell = next(cell for cell in client.get("/microns/cells").json()["cells"] if cell["nucleus_id"] == 588839)
     assert list(cell) == [
         "nucleus_id", "status", "root_id_v117", "root_id_v1926", "same_id",
-        "strategy_dendrite", "strategy_axon", "points", "metrics", "differences",
+        "strategy_dendrite", "strategy_axon", "has_morphology", "points", "metrics", "differences",
     ]  # fmt: skip
     in_file = next(cell for cell in written["cells"] if cell["nucleus_id"] == 588839)
-    assert cell == {key: in_file[key] for key in cell}  # nothing changed on the way out
+    assert cell == {key: in_file[key] for key in cell if key != "has_morphology"} | {"has_morphology": True}  # nothing changed on the way out
     assert cell["metrics"]["v1926"]["dendrite"]["n_tips"] == 39
     assert cell["metrics"]["v117"]["dendrite"]["total_length"] == pytest.approx(5588.845, abs=0.001)
     assert cell["differences"]["dendrite"]["total_length"] == pytest.approx(-2.908, abs=0.001)
@@ -211,6 +211,114 @@ def test_an_unknown_cell_is_404(client):
     assert client.get("/microns/cells/not-a-number").status_code == 422
 
 
+# --- GET /microns/cells/{nucleus_id}/morphology ---
+
+
+def morphology(client, nucleus_id: int, version: int) -> dict:
+    response = client.get(f"/microns/cells/{nucleus_id}/morphology", params={"version": version})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def unmatched_length(m: dict) -> float:
+    """The summed length of the segments whose child point has no match, worked out from the answer alone."""
+    xyz = np.column_stack([m["x"], m["y"], m["z"]])
+    parent = np.array(m["parent"])
+    lone = ~np.array(m["matched"])
+    lone[0] = False  # the soma has no segment
+    return float(np.linalg.norm(xyz[lone] - xyz[parent[lone]], axis=1).sum())
+
+
+def test_morphology_serves_one_release_of_a_cell(client):
+    m = morphology(client, 588983, 1926)
+    assert list(m) == ["nucleus_id", "version", "root_id", "x", "y", "z", "type", "parent", "matched"]
+    assert (m["nucleus_id"], m["version"], m["root_id"]) == (588983, 1926, "864691135572530981")
+    assert {len(m[key]) for key in ("x", "y", "z", "type", "parent", "matched")} == {7445}
+    assert (m["type"].count(1), m["type"].count(2), m["type"].count(3)) == (1, 3962, 3482)  # the reference cell of SPEC_V2 §7
+    assert (m["type"][0], m["parent"][0]) == (1, -1)  # the soma comes first
+    assert all(0 <= parent < row for row, parent in enumerate(m["parent"][1:], start=1))  # parents before children
+
+    older = morphology(client, 588983, 117)
+    assert (older["version"], older["root_id"], len(older["x"])) == (117, "864691135337845734", 7389)
+
+
+def test_the_two_releases_are_in_the_same_frame(client):
+    old, new = morphology(client, 588983, 117), morphology(client, 588983, 1926)
+    # Both are rooted at the same nucleus, and coordinates are not re-centred, so the somas coincide.
+    assert (old["x"][0], old["y"][0], old["z"][0]) == (new["x"][0], new["y"][0], new["z"][0])
+    assert abs(new["x"][0]) > 100  # µm in the dataset's frame, not around zero
+    sk = np.load(REPO / "data" / "fixtures" / "microns" / "skeletons" / "864691135572530981.npz")
+    assert (new["x"][0], new["y"][0], new["z"][0]) == tuple((sk["vertices"][int(sk["root"])] / 1000).tolist())
+
+
+def test_v117_is_served_with_carried_codes(client):
+    # The service gives nucleus 517898 no axon codes at v117. Carried over from v1926, part of it is axon.
+    sk = np.load(REPO / "data" / "fixtures" / "microns" / "skeletons" / "864691135341159877.npz")
+    assert 2 not in sk["compartment"]
+    assert morphology(client, 517898, 117)["type"].count(2) > 0
+
+
+@pytest.mark.parametrize("nucleus_id", sorted(FIXTURE_NUCLEI))
+def test_unmatched_points_are_the_added_and_removed_length(client, nucleus_id):
+    detail = client.get(f"/microns/cells/{nucleus_id}").json()
+    assert unmatched_length(morphology(client, nucleus_id, 1926)) == pytest.approx(detail["added_um"]["total"], abs=0.001)
+    assert unmatched_length(morphology(client, nucleus_id, 117)) == pytest.approx(detail["removed_um"]["total"], abs=0.001)
+
+
+def test_a_cell_that_did_not_change_is_matched_everywhere(client):
+    for version in (117, 1926):
+        assert all(morphology(client, 269247, version)["matched"])
+    partly = morphology(client, 324332, 1926)["matched"]
+    assert 0 < sum(partly) < len(partly)  # and one that changed is not
+
+
+def test_morphology_needs_a_known_release(client):
+    assert client.get("/microns/cells/588983/morphology").status_code == 422  # the release is always named
+    assert client.get("/microns/cells/588983/morphology", params={"version": 943}).status_code == 422
+    assert client.get("/microns/cells/588983/morphology", params={"version": "newest"}).status_code == 422
+
+
+def test_morphology_is_404_for_cells_it_cannot_draw(client):
+    response = client.get("/microns/cells/12345/morphology", params={"version": 117})
+    assert (response.status_code, response.json()["detail"]) == (404, "no cell with nucleus id 12345")
+    for nucleus_id in (900001, 900002):  # not measured, and failed: neither is in the sample
+        response = client.get(f"/microns/cells/{nucleus_id}/morphology", params={"version": 117})
+        assert (response.status_code, response.json()["detail"]) == (404, f"the skeletons of nucleus {nucleus_id} are not in this image")
+
+
+def test_cells_say_whether_they_can_be_drawn(client):
+    by_nucleus = {cell["nucleus_id"]: cell["has_morphology"] for cell in client.get("/microns/cells").json()["cells"]}
+    # Every measured cell of this small cohort is in the sample. The other two have no skeletons to show.
+    assert by_nucleus == dict.fromkeys(FIXTURE_NUCLEI | {900003}, True) | {900001: False, 900002: False}
+    assert client.get("/microns/cells/900003").json()["has_morphology"] is True
+
+    drawable = client.get("/microns/cells", params={"has_morphology": True}).json()
+    assert (drawable["total"], {cell["nucleus_id"] for cell in drawable["cells"]}) == (7, FIXTURE_NUCLEI | {900003})
+    assert client.get("/microns/cells", params={"has_morphology": False}).json()["total"] == 2
+    both = client.get("/microns/cells", params={"has_morphology": True, "strategy_axon": "axon_interareal"}).json()
+    assert both["total"] == 3
+
+
+def test_a_cell_with_one_skeleton_missing_cannot_be_drawn(results_dir, tmp_path):
+    copy = tmp_path / "results"
+    shutil.copytree(results_dir, copy)
+    (copy / "microns" / "skeletons" / "864691135337845734.npz").unlink()  # 588983 at v117
+    client = TestClient(create_app(copy, copy / "no-swc-files"))
+    assert client.get("/microns/cells/588983").json()["has_morphology"] is False
+    assert client.get("/microns/cells/588983/morphology", params={"version": 1926}).status_code == 404
+    assert client.get("/microns/cells", params={"has_morphology": True}).json()["total"] == 6
+
+
+def test_without_a_skeletons_folder_no_cell_can_be_drawn(results_dir, tmp_path):
+    copy = tmp_path / "results"
+    shutil.copytree(results_dir, copy)
+    shutil.rmtree(copy / "microns" / "skeletons")
+    client = TestClient(create_app(copy, copy / "no-swc-files"))  # the app still starts
+    assert client.get("/microns/cells", params={"has_morphology": True}).json()["total"] == 0
+    assert client.get("/microns/cells/588983/morphology", params={"version": 117}).status_code == 404
+    assert client.get("/microns/cells/588983").status_code == 200
+
+
 # --- GET /microns/summary ---
 
 
@@ -269,7 +377,9 @@ def v1_only(tmp_path_factory) -> TestClient:
     return TestClient(create_app(results, results / "no-swc-files"))
 
 
-@pytest.mark.parametrize("path", ["/microns/cells", "/microns/cells/588983", "/microns/summary"])
+@pytest.mark.parametrize("path", [
+    "/microns/cells", "/microns/cells/588983", "/microns/cells/588983/morphology?version=117", "/microns/summary",
+])  # fmt: skip
 def test_microns_endpoints_are_404_without_microns_results(v1_only, path):
     response = v1_only.get(path)
     assert response.status_code == 404

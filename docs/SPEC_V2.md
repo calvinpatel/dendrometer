@@ -1,6 +1,6 @@
 # Dendrometer v2 — Spec
 
-Last changed 2026-12-14 · Changes: [`SPEC_V2_CHANGELOG.md`](./SPEC_V2_CHANGELOG.md) · Builds on [`SPEC.md`](./SPEC.md) (v1)
+Last changed 2026-12-15 · Changes: [`SPEC_V2_CHANGELOG.md`](./SPEC_V2_CHANGELOG.md) · Builds on [`SPEC.md`](./SPEC.md) (v1)
 
 ---
 
@@ -288,15 +288,15 @@ results/microns/            written by `dendrometer microns` (gitignored)
 
 **Dependencies.** `scripts/fetch_microns.py` declares its own dependencies in an inline script header (`caveclient==8.3.0` and `cloud-volume==12.16.2`) and runs in its own environment. caveclient needs cloud-volume to fetch a skeleton and does not install it itself. Its lockfile, `scripts/fetch_microns.py.lock`, is committed. The project's `pyproject.toml` and `uv.lock` do not change. The script imports nothing from `dendrometer`, and the core, the API and the image do not need `caveclient`.
 
-**Command line.** `uv run dendrometer microns` rebuilds everything in `results/microns/` from the cache: per-cell results, the cohort table with differences, the group summaries, and the Tier 5 to 7 report. `dendrometer run` is unchanged.
+**Command line.** `uv run dendrometer microns` rebuilds everything in `results/microns/` from the cache: per-cell results, the cohort table with differences, the group summaries, the Tier 5 to 7 report, and the skeletons of the cells the image shows. `dendrometer run` is unchanged.
 
 **HTTP API**
 
 | Endpoint | Returns |
 |---|---|
-| `GET /microns/cells` | Cohort cells with both versions' metrics and differences; filter by `strategy_dendrite`, `strategy_axon`; paginated |
+| `GET /microns/cells` | Cohort cells with both versions' metrics and differences, and whether the cell's skeletons are in the image; filter by `strategy_dendrite`, `strategy_axon`, `has_morphology`; paginated |
 | `GET /microns/cells/{nucleus_id}` | One cell: ids, strategies, metrics at both versions, differences, added and removed length, issues |
-| `GET /microns/cells/{nucleus_id}/morphology?version=117` | Points, parents and compartments for the viewer; 404 for a cell whose skeletons are not in the image |
+| `GET /microns/cells/{nucleus_id}/morphology?version=117` | Points, parents and compartments for the viewer, and whether each point has a match in the other version; 404 for a cell whose skeletons are not in the image |
 | `GET /microns/summary` | Group summaries |
 | `GET /validation` | Gains Tiers 5 to 7 |
 
@@ -309,7 +309,7 @@ Root ids are strings in result files and API responses, and are read as strings 
 - Metrics at both versions for the selected cell
 - Summary chart of differences by strategy
 
-**Deployment.** The same image and host as v1. The image holds results for every cohort cell, and skeletons for about 100: the cohort sorted by dendrite total-length difference, taking evenly spaced cells, plus the six cells in §7. Both depend on §3.5.
+**Deployment.** The same image and host as v1. The image holds results for every cohort cell, and skeletons for about 100: the cohort sorted by dendrite total-length difference, taking evenly spaced cells, plus the six cells in §7. `dendrometer microns` copies them into `results/microns/skeletons/`. Both depend on §3.5.
 
 ## 9. Decisions
 

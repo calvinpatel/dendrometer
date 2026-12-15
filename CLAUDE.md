@@ -9,7 +9,7 @@
 - `uv run python scripts/fetch_snapshot.py` downloads the snapshot and reference tables. It is slow; run it once.
 - `uv run dendrometer run` rebuilds the results from the snapshot.
 - `uv run scripts/fetch_microns.py` builds the MICrONS cohort table and skeleton cache. It needs a MICrONS token and is slow; run it once. There is no `python` in that command (see below).
-- `uv run dendrometer microns` rebuilds `results/microns/` from the MICrONS cache: one result file per cell, the cohort table, the group summaries and the Tier 5 to 7 report.
+- `uv run dendrometer microns` rebuilds `results/microns/` from the MICrONS cache: one result file per cell, the cohort table, the group summaries, the Tier 5 to 7 report, and the skeletons of the cells the viewer can draw.
 
 ## Working with Cal
 

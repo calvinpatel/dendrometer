@@ -6,6 +6,7 @@ The v2 spec was drafted on 2026-12-11 from three checks run on Cal's machine tha
 
 Changes since the baseline, newest first. Format: `- YYYY-MM-DD — what changed. Why.`
 
+- 2026-12-15 — §8: the morphology endpoint also says whether each point has a match in the other version, cells say whether their skeletons are in the image and the list can filter on it, and `dendrometer microns` copies those skeletons into results/microns/skeletons/. The viewer colors points kept, added or removed from the first, and offers only cells it can draw from the second.
 - 2026-12-14 — §8: run_cell takes the cell's cohort row, not only its nucleus id. It needs both root ids to fetch the skeletons and both strategies for the result.
 - 2026-12-14 — §5, §7 and §12: a removed v117 piece attached straight to the soma is coded dendrite. The carry rule gave it no compartment, and the survey found such pieces in 547 of the 2,158 measured cells (median 14 µm).
 - 2026-12-14 — §5, §6, §7, §8, §10, §11, §12 and D20: v117 is measured with v1926's compartment codes, carried over by position. The survey found the service gives no axon codes for 1,016 v117 skeletons and codes everything in them as dendrite, which inflated their v117 dendrite length.

@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
+import shutil
 
 import numpy as np
 
@@ -68,6 +69,7 @@ REFERENCE_TABLE = [
     (588839, 1926, "864691136210344892",  8805, 5756.2, 39, 12154.3,  43),
 ]  # fmt: skip
 IDENTICAL_NUCLEUS = 269247  # two root ids, the same points, edges and codes (Tier 7)
+SAMPLE_CELLS = 100
 
 
 def read_cohort(path: Path) -> list[CohortCell]:
@@ -157,6 +159,37 @@ def run_cohort(cells: Sequence[CohortCell], fetch: Fetch, out_dir: Path) -> list
         write_result(result, out_dir)
         results.append(result)
     return results
+
+
+def sample_cells(results: Iterable[Mapping[str, Any]], n: int = SAMPLE_CELLS) -> list[int]:
+    """The nucleus ids of the cells whose skeletons go out with the results (SPEC_V2 §8).
+
+    Measured cells sorted by their difference in dendrite total length, taking `n` evenly spaced
+    from the lowest to the highest, plus the reference cells of SPEC_V2 §7. In nucleus id order.
+    """
+    measured = [r for r in results if r["status"] == "ok"]
+    known = [r for r in measured if r["differences"]["dendrite"]["total_length"] is not None]
+    ordered = sorted(known, key=lambda r: (r["differences"]["dendrite"]["total_length"], r["nucleus_id"]))
+    if len(ordered) > n:
+        ordered = [ordered[i * (len(ordered) - 1) // (n - 1)] for i in range(n)]
+    reference = {row[0] for row in REFERENCE_TABLE}
+    return sorted({r["nucleus_id"] for r in ordered} | {r["nucleus_id"] for r in measured if r["nucleus_id"] in reference})
+
+
+def write_sample(results: Sequence[Mapping[str, Any]], skeleton_dir: Path, out_dir: Path, n: int = SAMPLE_CELLS) -> list[int]:
+    """Copy the sample cells' skeletons from the cache into `out_dir`, and return their nucleus ids.
+
+    Skeletons left there by an earlier run are removed first, so the folder holds this sample and nothing else.
+    """
+    nuclei = sample_cells(results, n)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for stale in out_dir.glob("*.npz"):
+        stale.unlink()
+    for result in results:
+        if result["nucleus_id"] in nuclei:
+            for root_id in {result["root_id_v117"], result["root_id_v1926"]}:  # one file when the id is the same
+                shutil.copyfile(skeleton_dir / f"{root_id}.npz", out_dir / f"{root_id}.npz")
+    return nuclei
 
 
 def write_result(result: Mapping[str, Any], out_dir: Path) -> Path:
