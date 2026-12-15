@@ -5,8 +5,4 @@
 - The viewer's subregion list is hardcoded in viewer/src/browser.ts. Serve it from the API if the snapshot's labels change.
 - Load the 3D view lazily (React.lazy) so the neuron list appears before the 1.9 MB Plotly bundle.
 - skeleton_to_morphology doesn't refuse a skeleton with a loop (more edges than points − 1). The cache has none, per the Phase 0 survey.
-- Branch counts on MICrONS cells lean on v1's rule for three or more children, which has no outside reference. 88% of v117 and 78% of v1926 skeletons have at least one such point (median 4 and 2). Say so in the README if those metrics are headlined.
-- Carried labels put a dendrite point under an axon point in 84 v117 cells (111 points), and each counts as an extra dendrite stem. Each cell's result carries the warning. Say so in the README if stem counts are headlined.
-- Removed "dendrite" length can be foreign axon: nucleus 309170 lost 15,740 µm the service coded axon at v117, counted as dendrite because of where it hung. A README example for the §12 limit on carried labels.
-- Dendrite counts run higher at v117 (median +12.5% tips, +14% bifurcations) while length is near zero. All 1,590 cells with more tips at v117 have removed dendrite length (median 7 extra tips on 247 µm, about 37 µm per tip), and none of the 160 cells with nothing removed do. README: lead with length, and explain the counts as short v117-only pieces counted with the dendrite they hung from.
 - Issue text reads "1 points with 3 or more children"; make it "1 point" when the count is one.

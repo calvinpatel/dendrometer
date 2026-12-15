@@ -487,3 +487,16 @@ th.group[colspan] {
   display: block;
   opacity: 0.7;
 }
+
+/* The data's citation at the foot of the Proofreading page. */
+.credit {
+  margin-top: 2rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.8rem;
+  opacity: 0.8;
+}
+
+.credit a {
+  color: inherit;
+}
