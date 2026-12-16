@@ -153,7 +153,7 @@ uv run dendrometer microns
 
 **`fetch_microns.py`** builds the cohort table and downloads both skeletons of every cohort cell into `data/microns/`. Note that the command has no `python` in it: the script declares its own dependencies and runs in its own environment, so the project itself never depends on the MICrONS client.
 
-- It downloads 4,266 skeletons, four at a time.
+- It downloads 4,266 skeletons, four at a time. A full run took 26 minutes.
 - It can be stopped and started again. Skeletons already on disk are skipped.
 - Every skeleton is checked against its SHA-256 in [`data/microns/manifest.csv`](data/microns/manifest.csv).
 - Every call names the release, 117 or 1926, and skeleton version 4.
