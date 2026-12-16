@@ -6,3 +6,4 @@
 - Load the 3D view lazily (React.lazy) so the neuron list appears before the 1.9 MB Plotly bundle.
 - skeleton_to_morphology doesn't refuse a skeleton with a loop (more edges than points − 1). The cache has none, per the Phase 0 survey.
 - Issue text reads "1 points with 3 or more children"; make it "1 point" when the count is one.
+- The Proofreading 3D view opens flat-on, which stacks the z axis's tick labels on top of each other at the corner. Tilt the default camera slightly.
